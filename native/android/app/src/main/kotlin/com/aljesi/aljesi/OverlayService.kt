@@ -159,6 +159,8 @@ class OverlayService : Service() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+    private fun dpf(v: Float) = v * resources.displayMetrics.density
+
     private fun params(w: Int, h: Int, touch: Boolean) =
         WindowManager.LayoutParams(
             w, h,
@@ -798,33 +800,33 @@ class OverlayService : Service() {
 
     private inner class CrossView(c: Context) : View(c) {
         private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = red; style = Paint.Style.STROKE; strokeWidth = dp(2).toFloat()
+            color = red; style = Paint.Style.STROKE; strokeWidth = dpf(2f)
         }
         private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = red }
         override fun onDraw(canvas: Canvas) {
             val cx = width / 2f
             val cy = height * 0.42f
-            canvas.drawCircle(cx, cy, dp(13).toFloat(), ring)
-            canvas.drawCircle(cx, cy, dp(2.5f).toFloat(), dot)
-            canvas.drawLine(cx - dp(18), cy, cx - dp(15), cy, ring)
-            canvas.drawLine(cx + dp(15), cy, cx + dp(18), cy, ring)
+            canvas.drawCircle(cx, cy, dpf(13f), ring)
+            canvas.drawCircle(cx, cy, dpf(2.5f), dot)
+            canvas.drawLine(cx - dpf(18f), cy, cx - dpf(15f), cy, ring)
+            canvas.drawLine(cx + dpf(15f), cy, cx + dpf(18f), cy, ring)
         }
     }
 
     private inner class DetectView(c: Context) : View(c) {
         @Volatile var rects: List<RectF> = emptyList()
         private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = purple; style = Paint.Style.STROKE; strokeWidth = dp(1.5f).toFloat()
+            color = purple; style = Paint.Style.STROKE; strokeWidth = dpf(1.5f)
         }
         private val feet = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = purple; style = Paint.Style.FILL }
         private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22B14CFF; style = Paint.Style.FILL }
         override fun onDraw(canvas: Canvas) {
-            val rr = dp(4).toFloat()
+            val rr = dpf(4f)
             for (b in rects) {
                 canvas.drawRoundRect(b, rr, rr, glow)
                 canvas.drawRoundRect(b, rr, rr, line)
                 canvas.drawRect(RectF(b.left, b.bottom - rr, b.right, b.bottom), feet)
-                canvas.drawCircle(b.centerX(), b.top, dp(2).toFloat(), feet)
+                canvas.drawCircle(b.centerX(), b.top, dpf(2f), feet)
             }
         }
     }
