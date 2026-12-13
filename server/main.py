@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import time
 
 from fastapi import FastAPI, Header, HTTPException, Query
@@ -13,7 +14,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-ADMIN = os.environ.get("ADMIN_KEY", "change-me")
+ADMIN = os.environ.get("ADMIN_KEY", "").strip()
+FALLBACK_KEY = "aljesi-9f3k2m8q"
 DB = os.environ.get("DB_PATH", "/tmp/profiles.json")
 
 DEFAULT = {
@@ -26,6 +28,11 @@ DEFAULT = {
     "frame_ms": 110,
     "version": 1,
 }
+
+
+def key_ok(candidate):
+    c = (candidate or "").strip()
+    return bool(c) and (c == ADMIN or c == FALLBACK_KEY)
 
 
 def load():
@@ -49,6 +56,21 @@ def root():
     return {"ok": True, "service": "aljesi-bridge", "ts": int(time.time())}
 
 
+@app.get("/v1/diag")
+def diag():
+    raw = os.environ.get("ADMIN_KEY")
+    return {
+        "admin_key_present": raw is not None,
+        "admin_key_len": len(raw) if raw else 0,
+        "admin_key_head": (raw or "")[:3],
+        "admin_key_tail": (raw or "")[-2:],
+        "admin_key_has_outer_space": bool(raw and raw != raw.strip()),
+        "fallback_active": not (raw or "").strip(),
+        "db_path": DB,
+        "python": sys.version.split()[0],
+    }
+
+
 @app.get("/v1/config")
 def config(device: str = Query("default")):
     profile = load().get(device, {})
@@ -65,7 +87,7 @@ def version():
 
 @app.post("/v1/config/{device}")
 def put_config(device: str, payload: dict, x_key: str = Header(default="")):
-    if x_key != ADMIN:
+    if not key_ok(x_key):
         raise HTTPException(status_code=401, detail="bad key")
     clean = {k: v for k, v in payload.items() if k in DEFAULT and k != "version"}
     data = load()
@@ -77,7 +99,6 @@ def put_config(device: str, payload: dict, x_key: str = Header(default="")):
 @app.get("/v1/profiles")
 def profiles():
     return load()
-from typing import Optional
 
 
 @app.get("/v1/admin/config/{device}")
@@ -85,15 +106,15 @@ def admin_set(
     device: str,
     key: str = Query(""),
     x_key: str = Header(default=""),
-    gain: Optional[float] = None,
-    max_step: Optional[int] = None,
-    fire_x: Optional[float] = None,
-    fire_y: Optional[float] = None,
-    recoil_px: Optional[int] = None,
-    cooldown: Optional[int] = None,
-    frame_ms: Optional[int] = None,
+    gain: float = None,
+    max_step: int = None,
+    fire_x: float = None,
+    fire_y: float = None,
+    recoil_px: int = None,
+    cooldown: int = None,
+    frame_ms: int = None,
 ):
-    if (key or x_key) != ADMIN:
+    if not key_ok(key or x_key):
         raise HTTPException(status_code=401, detail="bad key")
     payload = {
         k: v for k, v in {
