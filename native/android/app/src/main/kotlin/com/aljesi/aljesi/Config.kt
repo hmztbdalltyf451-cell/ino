@@ -8,7 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object Config {
-    @Volatile var base = "https://aljesi-bridge.onrender.com"
+    @Volatile var base = "https://ino-production.up.railway.app"
     @Volatile var gain = 1.35f
     @Volatile var maxStep = 170f
     @Volatile var fireX = 0.62f
