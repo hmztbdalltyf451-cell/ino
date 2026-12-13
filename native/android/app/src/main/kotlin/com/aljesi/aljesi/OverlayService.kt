@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -32,9 +33,11 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import rikka.shizuku.Shizuku
 import java.io.BufferedWriter
+import java.io.File
 import java.io.OutputStreamWriter
 import java.util.Arrays
 import kotlin.math.abs
@@ -46,17 +49,16 @@ class OverlayService : Service() {
 
     companion object {
         @Volatile var live = false
-        private const val PANEL_W = 202
+        private const val PANEL_W = 206
         private const val BANNER_H = 54
 
-        // عتبة الأحمر: مشبع جداً فقط (اسم العدو) — يرفض الدم والـ HUD
-        private const val R_MIN = 150
-        private const val R_G_MAX = 92
-        private const val R_B_MAX = 98
-        private const val R_GAP = 88
+        private const val R_MIN = 125
+        private const val R_G_MAX = 108
+        private const val R_B_MAX = 118
+        private const val R_GAP = 62
 
-        private const val RING_MIN = 40f
-        private const val RING_MAX = 260f
+        private const val RING_MIN_DP = 14f
+        private const val RING_MAX_DP = 260f
     }
 
     private val newProcess by lazy {
@@ -80,6 +82,7 @@ class OverlayService : Service() {
     private var editor: RingEditor? = null
     private var marquee: View? = null
     private var countTv: TextView? = null
+    private var fileTv: TextView? = null
     private var bgBmp: Bitmap? = null
 
     private var aimOn = false
@@ -93,7 +96,6 @@ class OverlayService : Service() {
     private val purple = 0xFFB14CFF.toInt()
     private val green = 0xFF35D07F.toInt()
 
-    // ---- capture ----
     private var projection: MediaProjection? = null
     private var vDisplay: VirtualDisplay? = null
     private var reader: ImageReader? = null
@@ -113,22 +115,16 @@ class OverlayService : Service() {
     private val tracks = ArrayList<Track>()
     private var lastFrameAt = 0L
 
-    // ---- fire / inject ----
     private var fireBase = -1f
     private var fireAt = 0L
-    private var lastInject = 0L
-    private var injectBusyUntil = 0L
+    private var nextSwipe = 0L
 
-    // ---- scope ----
     private var scopeHits = 0
     private var scoped = false
     private var sticky: Track? = null
     private var stickyUntil = 0L
-
-    // ---- ring gate ----
     private var ringBase = -1f
 
-    // ---- shell ----
     private val shellLock = Any()
     private var shellProc: Process? = null
     private var shellIn: BufferedWriter? = null
@@ -138,7 +134,7 @@ class OverlayService : Service() {
         var vx = 0f
         var vy = 0f
     }
-    private class Mark(val x: Float, val y: Float, val w: Float, val head: Boolean)
+    private class Mark(val x: Float, val y: Float, val w: Float)
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -151,6 +147,7 @@ class OverlayService : Service() {
         bgBmp = loadBackground()
         startForeground(1, buildNotification())
         showPanel()
+        prepareFile()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -164,7 +161,7 @@ class OverlayService : Service() {
         teardownCapture()
         closeShell()
         listOf(panel, ghost, ringView, esp, marquee).forEach { remove(it) }
-        (editor?.root)?.let { remove(it) }
+        editor?.let { remove(it.root) }
         panel = null; ghost = null; ringView = null; esp = null; editor = null; marquee = null
         bgBmp = null
         super.onDestroy()
@@ -219,6 +216,47 @@ class OverlayService : Service() {
         try { assets.open("assets/jesi.jpg").use { BitmapFactory.decodeStream(it) } } catch (_: Throwable) { null }
     }
 
+    // ---------- ملف الحقن ----------
+
+    private fun prepareFile() {
+        Thread {
+            val max = File("/sdcard/Android/data/com.dts.freefiremax")
+            val th = File("/sdcard/Android/data/com.dts.freefireth")
+            val target = when {
+                max.isDirectory -> Config.PATH_MAX
+                th.isDirectory -> Config.PATH_TH
+                else -> Config.PATH_MAX
+            }
+            Config.path = target
+            val body = Config.kvText()
+            send("mkdir -p ${File(target).parent}")
+            val exists = runOut("test -f $target && echo 1")?.trim() == "1"
+            if (!exists) send("cat > $target <<'ALJEOF'\n$body\nALJEOF")
+            val got = runOut("cat $target")
+            if (got.isNullOrBlank()) {
+                Config.fileOk = false
+            } else {
+                Config.fileOk = true
+                Config.applyKv(got)
+                ui.post {
+                    smartReady = Config.ringR > 0f
+                    fileTv?.text = "ملف: OK"
+                    fileTv?.setTextColor(green)
+                }
+            }
+            if (!Config.fileOk) ui.post {
+                fileTv?.text = "ملف: مفقود"
+                fileTv?.setTextColor(red)
+            }
+        }.start()
+    }
+
+    private fun persist() {
+        Config.save(this)
+        val body = Config.kvText()
+        Thread { send("cat > ${Config.path} <<'ALJEOF'\n$body\nALJEOF") }.start()
+    }
+
     // ---------- panel ----------
 
     private fun showPanel() {
@@ -251,15 +289,27 @@ class OverlayService : Service() {
             setPadding(0, 0, dp(2), dp(3))
         }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END))
         card.addView(head, LinearLayout.LayoutParams(-1, dp(BANNER_H)).apply {
-            setMargins(0, dp(2), 0, dp(5))
+            setMargins(0, dp(2), 0, dp(4))
         })
 
-        // الحالة محفوظة ومستعادة — التصغير ما يطفي الأزرار
+        fileTv = TextView(this).apply {
+            text = if (Config.fileOk) "ملف: OK" else "ملف: ..."
+            setTextColor(if (Config.fileOk) green else 0xFFBBBBBB.toInt())
+            textSize = 10f
+            setPadding(dp(2), 0, 0, dp(3))
+        }
+        val frow = LinearLayout(this)
+        frow.orientation = LinearLayout.HORIZONTAL
+        frow.gravity = Gravity.CENTER_VERTICAL
+        frow.addView(fileTv, LinearLayout.LayoutParams(0, -2, 1f))
+        frow.addView(small("تحديث") { prepareFile() }, LinearLayout.LayoutParams(dp(52), -2))
+        card.addView(frow)
+
         card.addView(SwitchRow("هيدشوت 💀", aimOn) { setAim(it) })
         card.addView(SwitchRow("كشف 🔍", espOn) { setDetect(it) })
         card.addView(SwitchRow("سكوب ذكي 🔭", Config.scopeOn) { v ->
             Config.scopeOn = v
-            Config.save(this)
+            persist()
         })
 
         val crow = LinearLayout(this)
@@ -298,7 +348,7 @@ class OverlayService : Service() {
         row2.addView(button("إغلاق") { stopSelf() }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(2), dp(5), 0, 0) })
         card.addView(row2)
 
-        val lp = params(dp(PANEL_W), -2, true).apply { x = dp(20); y = dp(120) }
+        val lp = params(dp(PANEL_W), -2, true).apply { x = dp(20); y = dp(110) }
         dragOrTap(head, lp) {}
         dragOrTap(mq, lp) {}
 
@@ -445,8 +495,6 @@ class OverlayService : Service() {
         }
     }
 
-    // ---------- minimize / hide ----------
-
     private fun minimize() {
         if (panel == null) return
         remove(panel); panel = null
@@ -498,8 +546,6 @@ class OverlayService : Service() {
         ringView?.visibility = if (ringHidden) View.GONE else View.VISIBLE
     }
 
-    // ---------- toggles ----------
-
     private fun setAim(v: Boolean) {
         aimOn = v
         if (v) {
@@ -540,12 +586,11 @@ class OverlayService : Service() {
         }
     }
 
-    // ---------- ring editor (نافذة صغيرة بأزرار حقيقية) ----------
+    // ---------- محرر الدائرة (سلايدر + أزرار) ----------
 
     private fun openEditor() {
         if (editor != null) return
-        val dm = resources.displayMetrics
-        val e = RingEditor(dm)
+        val e = RingEditor(resources.displayMetrics)
         editor = e
         editing = true
         ringView?.visibility = View.GONE
@@ -562,34 +607,55 @@ class OverlayService : Service() {
     private inner class RingEditor(dm: android.util.DisplayMetrics) {
         val root = LinearLayout(this@OverlayService)
         val preview = RingPreview(this@OverlayService)
+        val bar = SeekBar(this@OverlayService)
         val lp: WindowManager.LayoutParams
         var r: Float
-        var cx: Float
-        var cy: Float
+        var ccx: Float
+        var ccy: Float
+        private var downX = 0f
+        private var downY = 0f
+        private var startCx = 0f
+        private var startCy = 0f
 
         init {
-            r = if (Config.ringR > 0f) Config.ringR * dm.widthPixels else dpf(56f)
-            cx = if (Config.ringR > 0f) Config.ringX * dm.widthPixels else dm.widthPixels / 2f
-            cy = if (Config.ringR > 0f) Config.ringY * dm.heightPixels else dm.heightPixels / 2f
+            r = if (Config.ringR > 0f) (Config.ringR * dm.widthPixels).coerceIn(dpf(RING_MIN_DP), dpf(RING_MAX_DP)) else dpf(56f)
+            ccx = if (Config.ringR > 0f) Config.ringX * dm.widthPixels else dm.widthPixels / 2f
+            ccy = if (Config.ringR > 0f) Config.ringY * dm.heightPixels else dm.heightPixels / 2f
 
             root.orientation = LinearLayout.VERTICAL
             root.gravity = Gravity.CENTER_HORIZONTAL
 
-            root.addView(preview, LinearLayout.LayoutParams((r * 2).toInt(), (r * 2).toInt()))
+            root.addView(preview, LinearLayout.LayoutParams(-1, (r * 2).toInt()))
 
-            val bar = LinearLayout(this@OverlayService)
-            bar.orientation = LinearLayout.HORIZONTAL
-            bar.gravity = Gravity.CENTER
-            bar.addView(tiny("−") { resize(-1f) })
-            bar.addView(tiny("+") { resize(1f) })
-            bar.addView(tiny("حفظ") { commit() })
-            bar.addView(tiny("الغاء") { cancel() })
-            root.addView(bar, LinearLayout.LayoutParams(-1, dp(26)))
+            bar.max = (RING_MAX_DP - RING_MIN_DP).toInt()
+            bar.progress = ((r / dpf(1f)) - RING_MIN_DP).toInt().coerceIn(0, bar.max)
+            bar.progressTintList = ColorStateList.valueOf(red)
+            bar.thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    r = dpf(RING_MIN_DP + p)
+                    apply()
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+            root.addView(bar, LinearLayout.LayoutParams(-1, dp(36)))
 
-            lp = params((r * 2).toInt(), (r * 2).toInt() + dp(26), true)
-            lp.x = (cx - r).toInt()
-            lp.y = (cy - r).toInt()
+            val row = LinearLayout(this@OverlayService)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER
+            row.addView(tiny("حفظ") { commit() }, LinearLayout.LayoutParams(0, dp(26), 1f))
+            row.addView(tiny("الغاء") { cancel() }, LinearLayout.LayoutParams(0, dp(26), 1f))
+            root.addView(row, LinearLayout.LayoutParams(-1, dp(26)))
+
+            lp = params(widthPx(), heightPx(), true)
+            lp.x = (ccx - widthPx() / 2f).toInt()
+            lp.y = (ccy - r).toInt()
         }
+
+        private fun widthPx() = max((r * 2).toInt(), dp(210))
+        private fun heightPx() = (r * 2).toInt() + dp(36) + dp(26) + dp(4)
 
         private fun tiny(label: String, onTap: () -> Unit): TextView {
             val t = TextView(this@OverlayService)
@@ -602,9 +668,6 @@ class OverlayService : Service() {
                 setColor(0xCC101013.toInt())
                 setStroke(dp(1), red)
             }
-            val p = LinearLayout.LayoutParams(0, dp(24), 1f)
-            p.setMargins(dp(1), dp(1), dp(1), dp(1))
-            t.layoutParams = p
             t.setOnClickListener { onTap() }
             return t
         }
@@ -614,12 +677,12 @@ class OverlayService : Service() {
                 when (ev.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         downX = ev.rawX; downY = ev.rawY
-                        startX = lp.x; startY = lp.y
+                        startCx = ccx; startCy = ccy
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        lp.x = (startX + (ev.rawX - downX)).toInt()
-                        lp.y = (startY + (ev.rawY - downY)).toInt()
+                        ccx = startCx + (ev.rawX - downX)
+                        ccy = startCy + (ev.rawY - downY)
                         apply()
                         true
                     }
@@ -630,40 +693,29 @@ class OverlayService : Service() {
             apply()
         }
 
-        private var downX = 0f
-        private var downY = 0f
-        private var startX = 0
-        private var startY = 0
-
         fun apply() {
             val dm = resources.displayMetrics
-            r = r.coerceIn(dpf(RING_MIN), min(dpf(RING_MAX), dm.widthPixels * 0.45f))
-            val w = (r * 2).toInt().coerceAtLeast(dp(24))
-            cx = (lp.x + r).coerceIn(r, dm.widthPixels - r)
-            cy = (lp.y + r).coerceIn(r, dm.heightPixels - r)
-            lp.width = w
-            lp.height = w + dp(26)
-            lp.x = (cx - r).toInt()
-            lp.y = (cy - r).toInt()
-            try { wm.updateViewLayout(root, lp) } catch (_: Throwable) {}
+            r = r.coerceIn(dpf(RING_MIN_DP), min(dpf(RING_MAX_DP), dm.widthPixels * 0.45f))
+            ccx = ccx.coerceIn(r + dp(2), dm.widthPixels - r - dp(2))
+            ccy = ccy.coerceIn(r + dp(2), dm.heightPixels - r - dp(2))
+            lp.width = widthPx()
+            lp.height = heightPx()
+            lp.x = (ccx - lp.width / 2f).toInt()
+            lp.y = (ccy - r).toInt()
             (preview.layoutParams as LinearLayout.LayoutParams).let {
-                it.width = w; it.height = w
+                it.height = (r * 2).toInt()
                 preview.layoutParams = it
             }
+            try { wm.updateViewLayout(root, lp) } catch (_: Throwable) {}
             preview.invalidate()
-        }
-
-        private fun resize(dir: Float) {
-            r = (r + dir * dpf(8f)).coerceIn(dpf(RING_MIN), min(dpf(RING_MAX), resources.displayMetrics.widthPixels * 0.45f))
-            apply()
         }
 
         private fun commit() {
             val dm = resources.displayMetrics
-            Config.ringX = (cx / dm.widthPixels).coerceIn(0.02f, 0.98f)
-            Config.ringY = (cy / dm.heightPixels).coerceIn(0.02f, 0.98f)
+            Config.ringX = (ccx / dm.widthPixels).coerceIn(0.02f, 0.98f)
+            Config.ringY = (ccy / dm.heightPixels).coerceIn(0.02f, 0.98f)
             Config.ringR = (r / dm.widthPixels).coerceIn(0.02f, 0.35f)
-            Config.save(this@OverlayService)
+            persist()
             smartReady = true
             closeEditor()
             showRing()
@@ -696,6 +748,7 @@ class OverlayService : Service() {
             val cx = width / 2f
             val cy = height / 2f
             val rr = min(width, height) / 2f - dpf(2f)
+            if (rr < 2f) return
             canvas.drawCircle(cx, cy, rr, ring)
             canvas.drawLine(cx - dpf(5f), cy, cx + dpf(5f), cy, cross)
             canvas.drawLine(cx, cy - dpf(5f), cx, cy + dpf(5f), cross)
@@ -734,6 +787,15 @@ class OverlayService : Service() {
             synchronized(shellLock) { w.write(cmd); w.newLine(); w.flush() }
         } catch (_: Throwable) { closeShell() }
     }
+
+    private fun runOut(cmd: String): String? = try {
+        val p = newProcess?.invoke(null, arrayOf("sh", "-c", cmd), null, null) as? Process
+        if (p == null) null else {
+            val out = p.inputStream.bufferedReader().readText()
+            p.waitFor()
+            out
+        }
+    } catch (_: Throwable) { null }
 
     // ---------- capture ----------
 
@@ -848,15 +910,34 @@ class OverlayService : Service() {
 
         detectFire(now, w, h)
         detectScope(w, h)
-        val boxes = scanPlates(w, h)
-        updateTracks(boxes, w, h)
+        updateTracks(scanPlates(w, h), w, h)
         publishMarks(fx, fy)
 
-        if (recoilOn && now - fireAt < 350) recoil(now, dm)
+        val firing = now - fireAt < 380
+        val aimReady = aimOn && smartReady && Config.ringR > 0f && !editing
 
-        if (aimOn && smartReady && Config.ringR > 0f && !editing) {
-            val gate = Config.aimMode == 1 || now - fireAt < 420 || (Config.scopeOn && scoped)
-            if (gate) aimAt(now, fx, fy, dm) else setRingState(0)
+        var did = false
+        if (aimReady) {
+            val rcx = Config.ringX * dm.widthPixels
+            val rcy = Config.ringY * dm.heightPixels
+            val rr = Config.ringR * dm.widthPixels
+            val ratio = ringRatio(rcx, rcy, rr, fx, fy)
+            if (ringBase < 0f) ringBase = ratio
+            val hot = ratio > 0.010f || (ratio > ringBase + 0.005f && ratio > 0.003f)
+            ringBase += (ratio - ringBase) * 0.20f
+            setRingState(if (hot) 1 else 0)
+            if (hot && now >= nextSwipe) {
+                val cool = if (Config.scopeOn && scoped) 40L else Config.aimCool
+                if (now - nextSwipe > -cool) {
+                    did = aimAt(now, rcx, rcy, rr, fx, fy, dm)
+                    if (did) nextSwipe = now + cool
+                }
+            }
+        }
+
+        if (!did && recoilOn && firing && now >= nextSwipe) {
+            recoil(now, dm)
+            nextSwipe = now + Config.cooldown
         }
     }
 
@@ -879,7 +960,6 @@ class OverlayService : Service() {
         fireBase += (mean - fireBase) * (if (mean > fireBase) 0.06f else 0.18f)
     }
 
-    // السكوب: هالة سوداء قوية على الحواف مقابل مركز مضيء
     private fun detectScope(w: Int, h: Int) {
         var cs = 0L
         var cn = 0
@@ -910,9 +990,9 @@ class OverlayService : Service() {
     private fun scanPlates(w: Int, h: Int): List<Box> {
         val y0 = (h * 0.10f).toInt()
         val y1 = (h * 0.92f).toInt()
-        val split = (h * 0.34f).toInt()
-        val nl = (w * 0.26f).toInt()
-        val nr = (w * 0.76f).toInt()
+        val split = (h * 0.32f).toInt()
+        val nl = (w * 0.24f).toInt()
+        val nr = (w * 0.78f).toInt()
 
         Arrays.fill(mask, 0)
         var hits = 0
@@ -939,9 +1019,8 @@ class OverlayService : Service() {
             }
             y++
         }
-        if (hits < 70) return emptyList()
+        if (hits < 40) return emptyList()
 
-        // تكثيف: لازم جارين على الأقل (خط الاسم متصل، بقع الـ HUD رقيقة)
         Arrays.fill(mask2, 0)
         y = y0 + 1
         while (y < y1 - 1) {
@@ -955,16 +1034,15 @@ class OverlayService : Service() {
                     if (mask[i + 1].toInt() != 0) c++
                     if (mask[i - w].toInt() != 0) c++
                     if (mask[i + w].toInt() != 0) c++
-                    if (c >= 3) mask2[i] = 1
+                    if (c >= 2) mask2[i] = 1
                 }
                 x++
             }
             y++
         }
 
-        val minW = max(7, (w * 0.018f).toInt())
-        val maxW = (w * 0.33f).toInt()
-        val maxH = 17
+        val minW = max(6, (w * 0.014f).toInt())
+        val maxW = (w * 0.34f).toInt()
         val out = ArrayList<Box>(8)
 
         y = y0
@@ -996,20 +1074,11 @@ class OverlayService : Service() {
                     }
                     val bw = x1 - x0 + 1
                     val bh = yy1 - yy0 + 1
-                    if (bw < minW || bw > maxW || bh < 3 || bh > maxH) continue
+                    if (bw < minW || bw > maxW || bh < 2 || bh > 20) continue
                     val ar = bw.toFloat() / bh
-                    if (ar < 2.6f || ar > 14f) continue
+                    if (ar < 2.2f || ar > 15f) continue
                     val fill = count.toFloat() / (bw * bh)
-                    if (fill < 0.30f) continue
-                    // لازم صف فاتح فوق/تحت أغمق (حدود الاسم)
-                    val midY = (yy0 + yy1) / 2
-                    val midX = (x0 + x1) / 2
-                    if (midY > 0 && midY < h - 1) {
-                        val above = luma[(midY - 1) * w + midX]
-                        val below = luma[min(h - 1, midY + 1) * w + midX]
-                        val here = luma[midY * w + midX]
-                        if (above > here - 8 && below > here - 8 && above > 90 && below > 90) continue
-                    }
+                    if (fill < 0.22f) continue
                     val cx = (x0 + x1) * 0.5f
                     val bias = 1f - abs(cx - w * 0.5f) / (w * 0.5f)
                     out.add(Box(cx, yy0.toFloat(), bw.toFloat(), bh.toFloat(),
@@ -1023,12 +1092,11 @@ class OverlayService : Service() {
         return merge(out)
     }
 
-    // دمج الاسم مع شريط الصحة الملاصق
     private fun merge(list: List<Box>): List<Box> {
         val out = ArrayList<Box>(list.size)
         for (b in list) {
             val hit = out.firstOrNull {
-                abs(it.cx - b.cx) < it.w * 0.5f && abs(it.top - b.top) < it.h * 2.2f
+                abs(it.cx - b.cx) < it.w * 0.5f && abs(it.top - b.top) < it.h * 2.4f
             }
             if (hit == null) out.add(b)
             else {
@@ -1070,7 +1138,7 @@ class OverlayService : Service() {
         tracks.removeAll { it.miss > 1 }
         for (b in boxes) {
             if (tracks.size >= 6) break
-            if (b.score > 0.26f && b !in used) tracks.add(Track(b.cx, b.top, b.w, b.h, 1, 0))
+            if (b.score > 0.24f && b !in used) tracks.add(Track(b.cx, b.top, b.w, b.h, 1, 0))
         }
     }
 
@@ -1079,10 +1147,7 @@ class OverlayService : Service() {
         if (espOn) {
             for (t in tracks) {
                 if (t.hits < 2 || t.miss > 0) continue
-                val x = t.cx * fx
-                val y = t.top * fy - dpf(5f)
-                val w = max(dpf(16f), t.w * fx * 1.15f)
-                list.add(Mark(x, y, w, t.h < 5))
+                list.add(Mark(t.cx * fx, t.top * fy - dpf(5f), max(dpf(16f), t.w * fx * 1.15f)))
             }
         }
         ui.post {
@@ -1092,13 +1157,9 @@ class OverlayService : Service() {
     }
 
     private fun recoil(now: Long, dm: android.util.DisplayMetrics) {
-        if (now < injectBusyUntil) return
-        if (now - lastInject < Config.cooldown) return
         val x = (dm.widthPixels * Config.fireX).toInt()
         val y = (dm.heightPixels * Config.fireY).toInt()
-        lastInject = now
-        injectBusyUntil = now + 28 + 45
-        send("input swipe $x $y $x ${y + dp(Config.recoilPx)} 28")
+        send("input swipe $x $y $x ${y + dp(Config.recoilPx)} 24")
     }
 
     private fun ringRatio(cx: Float, cy: Float, r: Float, fx: Float, fy: Float): Float {
@@ -1121,7 +1182,7 @@ class OverlayService : Service() {
                     val gg = gCh[i].toInt() and 255
                     val bb = bCh[i].toInt() and 255
                     total++
-                    if (rr >= 130 && rr - gg >= 55 && rr - bb >= 50) hit++
+                    if (rr >= 115 && rr - gg >= 45 && rr - bb >= 40) hit++
                 }
                 x += step
             }
@@ -1130,22 +1191,8 @@ class OverlayService : Service() {
         return if (total == 0) 0f else hit.toFloat() / total
     }
 
-    private fun aimAt(now: Long, fx: Float, fy: Float, dm: android.util.DisplayMetrics) {
+    private fun aimAt(now: Long, rcx: Float, rcy: Float, rr: Float, fx: Float, fy: Float, dm: android.util.DisplayMetrics): Boolean {
         val scopedNow = Config.scopeOn && scoped
-        val cool = if (scopedNow) max(70L, (Config.aimCool * 0.55f).toLong()) else Config.aimCool
-        if (now < injectBusyUntil || now - lastInject < cool) return
-
-        val rcx = Config.ringX * dm.widthPixels
-        val rcy = Config.ringY * dm.heightPixels
-        val rr = Config.ringR * dm.widthPixels
-
-        val ratio = ringRatio(rcx, rcy, rr, fx, fy)
-        if (ringBase < 0f) ringBase = ratio
-        val hot = ratio > 0.012f || (ratio > ringBase + 0.006f && ratio > 0.004f)
-        ringBase += (ratio - ringBase) * 0.15f
-        if (!hot) { setRingState(0); if (sticky != null && now > stickyUntil) sticky = null; return }
-
-        // هدف ملتصق أثناء السكوب
         var t: Track? = null
         if (scopedNow && sticky != null && now < stickyUntil && tracks.contains(sticky)) t = sticky
 
@@ -1162,8 +1209,7 @@ class OverlayService : Service() {
             }
             t = best
         }
-        val target = t
-        if (target == null) { setRingState(1); return }
+        val target = t ?: return false
 
         sticky = target
         stickyUntil = now + (if (scopedNow) 600L else 260L)
@@ -1179,12 +1225,11 @@ class OverlayService : Service() {
         var dy = (hy - rcy) * g
         val len = hypot(dx, dy)
         if (len > Config.maxStep) { dx = dx / len * Config.maxStep; dy = dy / len * Config.maxStep }
-        if (hypot(dx, dy) < 2.5f) { setRingState(2); return }
+        if (hypot(dx, dy) < 2.5f) { setRingState(2); return false }
 
-        lastInject = now
-        injectBusyUntil = now + 28 + (if (scopedNow) 35 else 55)
         setRingState(2)
-        send("input swipe ${rcx.toInt()} ${rcy.toInt()} ${(rcx + dx).toInt()} ${(rcy + dy).toInt()} 28")
+        send("input swipe ${rcx.toInt()} ${rcy.toInt()} ${(rcx + dx).toInt()} ${(rcy + dy).toInt()} 22")
+        return true
     }
 
     private fun setRingState(s: Int) {
@@ -1234,7 +1279,7 @@ class OverlayService : Service() {
             val cx = Config.ringX * dm.widthPixels
             val cy = Config.ringY * dm.heightPixels
             val r = Config.ringR * dm.widthPixels
-            if (r < 4f) return
+            if (r < 3f) return
             val col = when (state) { 1 -> red; 2 -> green; else -> Color.WHITE }
             stroke.color = col
             dot.color = col
@@ -1264,7 +1309,6 @@ class OverlayService : Service() {
                 canvas.drawLine(m.x - half, m.y, m.x - half, m.y + dpf(4f), cap)
                 canvas.drawLine(m.x + half, m.y, m.x + half, m.y + dpf(4f), cap)
                 canvas.drawCircle(m.x, m.y, dpf(2.2f), dot)
-                if (m.head) canvas.drawLine(m.x, m.y + dpf(4f), m.x, m.y + dpf(9f), line)
             }
         }
     }
