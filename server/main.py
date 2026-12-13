@@ -77,3 +77,31 @@ def put_config(device: str, payload: dict, x_key: str = Header(default="")):
 @app.get("/v1/profiles")
 def profiles():
     return load()
+from typing import Optional
+
+
+@app.get("/v1/admin/config/{device}")
+def admin_set(
+    device: str,
+    key: str = Query(""),
+    x_key: str = Header(default=""),
+    gain: Optional[float] = None,
+    max_step: Optional[int] = None,
+    fire_x: Optional[float] = None,
+    fire_y: Optional[float] = None,
+    recoil_px: Optional[int] = None,
+    cooldown: Optional[int] = None,
+    frame_ms: Optional[int] = None,
+):
+    if (key or x_key) != ADMIN:
+        raise HTTPException(status_code=401, detail="bad key")
+    payload = {
+        k: v for k, v in {
+            "gain": gain, "max_step": max_step, "fire_x": fire_x, "fire_y": fire_y,
+            "recoil_px": recoil_px, "cooldown": cooldown, "frame_ms": frame_ms,
+        }.items() if v is not None
+    }
+    data = load()
+    data[device] = {**data.get(device, {}), **payload}
+    save(data)
+    return {"ok": True, "device": device, "profile": {**DEFAULT, **data[device]}}
