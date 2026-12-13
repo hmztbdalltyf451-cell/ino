@@ -1,7 +1,10 @@
 package com.aljesi.aljesi
 
+import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -11,6 +14,9 @@ import io.flutter.plugin.common.MethodChannel
 import rikka.shizuku.Shizuku
 
 class MainActivity : FlutterActivity() {
+
+    private val capReq = 1001
+    private val notifReq = 1002
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
@@ -35,7 +41,7 @@ class MainActivity : FlutterActivity() {
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> "ok"
             else -> "ask"
         }
-    } catch (t: Throwable) { "off" }
+    } catch (_: Throwable) { "off" }
 
     private fun askShizuku() {
         try {
@@ -49,14 +55,34 @@ class MainActivity : FlutterActivity() {
     private fun askOverlay() {
         try {
             if (!Settings.canDrawOverlays(this)) {
-                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:$packageName")))
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName"))
+                )
             }
         } catch (_: Throwable) {}
     }
 
     private fun startPanel() {
+        if (OverlayService.live) return
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), notifReq)
+        }
+        try {
+            val mgr = getSystemService(MediaProjectionManager::class.java)
+            startActivityForResult(mgr.createScreenCaptureIntent(), capReq)
+        } catch (_: Throwable) {}
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != capReq) return
+        if (resultCode != Activity.RESULT_OK || data == null) return
         val i = Intent(this, OverlayService::class.java)
+        i.putExtra("code", resultCode)
+        i.putExtra("data", data)
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
     }
 
