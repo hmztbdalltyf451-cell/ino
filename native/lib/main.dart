@@ -7,7 +7,7 @@ import 'api.dart';
 const _ch = MethodChannel('aljesi/ctrl');
 const _keys = [
   'fire_x', 'fire_y', 'recoil_px', 'cooldown', 'frame_ms',
-  'gain', 'max_step', 'aim_cool', 'aim_mode', 'esp_scale',
+  'gain', 'max_step', 'aim_cool', 'aim_mode', 'esp_scale', 'scope_on',
 ];
 
 void main() {
@@ -301,6 +301,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _F('aim_cool', 'كولداون الهيدشوت ms', 70, 1000, 10, 0),
     _F('aim_mode', 'وضع الهيدشوت (0 إطلاق / 1 دائم)', 0, 1, 1, 0),
     _F('esp_scale', 'طول الهيكل', 0.5, 2.0, 0.05, 2),
+    _F('scope_on', 'السكوب الذكي (0 إيقاف / 1 تشغيل)', 0, 1, 1, 0),
   ];
 
   final Map<String, double> _v = {};
@@ -397,8 +398,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       child: Text(_err!,
                           style: const TextStyle(color: Color(0xFFFF6B6B), fontSize: 12)),
                     ),
-                  Text('الجهاز: ${widget.device}',
-                      style: const TextStyle(color: Colors.white38, fontSize: 11)),
+                  const Text('الجهاز: ${widget.device}',
+                      style: TextStyle(color: Colors.white38, fontSize: 11)),
                   const SizedBox(height: 14),
                   for (final f in _fields) _row(f),
                   const SizedBox(height: 12),
