@@ -137,13 +137,13 @@ class AimService : Service() {
             try {
                 if (!Shizuku.pingBinder()) return@execute
                 val cmd = arrayOf("input", "tap", x.toString(), y.toString())
-                val p = newProcess?.invoke(null, cmd, null, null) as? Process
+                val p = newProcess?.invoke(null, cmd, null, null) as? java.lang.Process
                 if (p != null) { p.waitFor(); return@execute }
                 val c = Class.forName("rikka.shizuku.ShizukuRemoteProcess").getDeclaredConstructor(
                     IBinder::class.java, Array<String>::class.java, Array<String>::class.java, String::class.java
                 )
                 c.isAccessible = true
-                (c.newInstance(Shizuku.getBinder(), cmd, null, null) as? Process)?.waitFor()
+                (c.newInstance(Shizuku.getBinder(), cmd, null, null) as? java.lang.Process)?.waitFor()
             } catch (e: Throwable) {}
         }
     }
