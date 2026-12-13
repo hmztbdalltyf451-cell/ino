@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'api.dart';
 
 const _ch = MethodChannel('aljesi/ctrl');
+const _keys = ['gain', 'max_step', 'fire_x', 'fire_y', 'recoil_px', 'cooldown', 'frame_ms'];
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -61,6 +64,16 @@ class _HomeState extends State<Home> {
     } catch (_) {}
   }
 
+  Future<void> _pullAndApply() async {
+    try {
+      final cfg = await BridgeApi.config(_device);
+      final vals = {for (final k in _keys) k: cfg[k]};
+      final j = jsonEncode(vals);
+      await _ch.invokeMethod('applyConfig', {'json': j});
+      await _ch.invokeMethod('saveConfig', {'json': j});
+    } catch (_) {}
+  }
+
   Future<void> _run() async {
     if (_shizuku != 'ok') {
       await _ch.invokeMethod('askShizuku');
@@ -70,6 +83,7 @@ class _HomeState extends State<Home> {
       await _ch.invokeMethod('askOverlay');
       return;
     }
+    await _pullAndApply();
     await _ch.invokeMethod('start');
     await Future.delayed(const Duration(milliseconds: 600));
     await _ch.invokeMethod('game');
@@ -80,18 +94,28 @@ class _HomeState extends State<Home> {
     setState(() => _syncing = true);
     String r = 'fail';
     try {
+      await _pullAndApply();
       r = await _ch.invokeMethod<String>('sync') ?? 'fail';
     } catch (_) {}
     if (!mounted) return;
     setState(() => _syncing = false);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(r == 'ok'
-            ? 'تمت مزامنة إعدادات الجهاز ✅'
-            : 'فشلت المزامنة — تحقق من الشبكة ⚠️'),
+        content: Text(r == 'ok' ? 'تمت مزامنة إعدادات الجهاز' : 'فشلت المزامنة — تحقق من الشبكة'),
         backgroundColor: r == 'ok' ? const Color(0xFF1B5E20) : const Color(0xFF7F1D1D),
       ),
     );
+  }
+
+  Future<void> _settings() async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => SettingsPage(device: _device)),
+    );
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم حفظ البروفايل'), backgroundColor: Color(0xFF1B5E20)),
+      );
+    }
   }
 
   String get _shizukuText => switch (_shizuku) {
@@ -120,17 +144,31 @@ class _HomeState extends State<Home> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const SizedBox(height: 8),
-                  const Text('ALJESI',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          fontSize: 34,
-                          letterSpacing: 6,
-                          fontWeight: FontWeight.w900,
-                          color: Color(0xFFFF1E1E))),
-                  const Text('FREE FIRE PANEL',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(letterSpacing: 3, color: Colors.white54, fontSize: 11)),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          children: [
+                            Text('ALJESI',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                    fontSize: 34,
+                                    letterSpacing: 6,
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFFFF1E1E))),
+                            Text('FREE FIRE PANEL',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(letterSpacing: 3, color: Colors.white54, fontSize: 11)),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: _settings,
+                        icon: const Icon(Icons.tune, color: Color(0xFFFF6B6B)),
+                        tooltip: 'الإعدادات',
+                      ),
+                    ],
+                  ),
                   const Spacer(),
                   _card(
                     child: Row(
@@ -198,7 +236,7 @@ class _HomeState extends State<Home> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                       ),
                       child: Text(
-                        _shizuku == 'ok' && _overlay ? 'تشغيل اللوحة 💀' : 'منح الصلاحيات',
+                        _shizuku == 'ok' && _overlay ? 'تشغيل اللوحة' : 'منح الصلاحيات',
                         style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
                       ),
                     ),
@@ -227,4 +265,183 @@ class _HomeState extends State<Home> {
         ),
         child: child,
       );
+}
+
+class _F {
+  const _F(this.key, this.label, this.min, this.max, this.step, this.dec);
+  final String key;
+  final String label;
+  final double min;
+  final double max;
+  final double step;
+  final int dec;
+
+  String fmt(double v) => v.toStringAsFixed(dec);
+}
+
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key, required this.device});
+  final String device;
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  static const _fields = <_F>[
+    _F('gain', 'قوة السحب', 0.5, 2.5, 0.05, 2),
+    _F('max_step', 'أقصى خطوة', 20, 400, 5, 0),
+    _F('fire_x', 'زر الإطلاق X', 0.10, 0.90, 0.01, 2),
+    _F('fire_y', 'زر الإطلاق Y', 0.10, 0.90, 0.01, 2),
+    _F('recoil_px', 'الارتداد px', 0, 60, 1, 0),
+    _F('cooldown', 'كولداون ms', 80, 1000, 10, 0),
+    _F('frame_ms', 'فريم ms', 40, 300, 5, 0),
+  ];
+
+  final Map<String, double> _v = {};
+  bool _loading = true;
+  bool _busy = false;
+  String? _err;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final cfg = await BridgeApi.config(widget.device);
+      for (final f in _fields) {
+        final raw = cfg[f.key];
+        final d = raw is num ? raw.toDouble() : f.min;
+        _v[f.key] = d.clamp(f.min, f.max).toDouble();
+      }
+      setState(() => _loading = false);
+    } catch (_) {
+      setState(() {
+        _loading = false;
+        _err = 'تعذر جلب الإعدادات من السيرفر';
+      });
+    }
+  }
+
+  Map<String, dynamic> _payload() => {
+        for (final f in _fields)
+          f.key: f.dec == 0 ? (_v[f.key] ?? f.min).round() : (_v[f.key] ?? f.min),
+      };
+
+  Future<bool> _apply(Map<String, dynamic> vals) async {
+    final j = jsonEncode(vals);
+    try {
+      await _ch.invokeMethod('applyConfig', {'json': j});
+      await _ch.invokeMethod('saveConfig', {'json': j});
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _save({bool thenRun = false}) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final vals = _payload();
+    final ok = await BridgeApi.push(widget.device, vals);
+    if (ok) await _apply(vals);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('فشل الحفظ على السيرفر'), backgroundColor: Color(0xFF7F1D1D)),
+      );
+      return;
+    }
+    if (thenRun) {
+      await _ch.invokeMethod('start');
+      await Future.delayed(const Duration(milliseconds: 500));
+      await _ch.invokeMethod('game');
+    }
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('إعدادات البروفايل'),
+        backgroundColor: const Color(0xFF0B0B0D),
+        actions: [
+          IconButton(
+            onPressed: _loading || _busy ? null : () => _save(),
+            icon: _busy
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.save),
+          ),
+        ],
+      ),
+      backgroundColor: const Color(0xFF07070A),
+      body: SafeArea(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+                children: [
+                  if (_err != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Text(_err!,
+                          style: const TextStyle(color: Color(0xFFFF6B6B), fontSize: 12)),
+                    ),
+                  const Text('الجهاز: ${widget.device}',
+                      style: TextStyle(color: Colors.white38, fontSize: 11)),
+                  const SizedBox(height: 14),
+                  for (final f in _fields) _row(f),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    height: 52,
+                    child: FilledButton(
+                      onPressed: _busy ? null : () => _save(thenRun: true),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFFFF1E1E),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      child: const Text('حفظ وتشغيل اللوحة',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _row(_F f) {
+    final val = _v[f.key] ?? f.min;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(f.label, style: const TextStyle(fontSize: 13, color: Colors.white70)),
+              const Spacer(),
+              Text(f.fmt(val),
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFFFF6B6B))),
+            ],
+          ),
+          Slider(
+            value: val,
+            min: f.min,
+            max: f.max,
+            divisions: ((f.max - f.min) / f.step).round(),
+            activeColor: const Color(0xFFFF1E1E),
+            onChanged: (x) => setState(() {
+              _v[f.key] = f.dec == 0 ? x.roundToDouble() : double.parse(x.toStringAsFixed(2));
+            }),
+          ),
+        ],
+      ),
+    );
+  }
 }
