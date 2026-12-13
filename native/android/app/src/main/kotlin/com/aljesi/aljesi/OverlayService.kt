@@ -708,17 +708,19 @@ class OverlayService : Service() {
 
         val stable = tracks.filter { it.hits >= 2 }
         val rects = ArrayList<RectF>(stable.size)
+        val sw = dm.widthPixels.toFloat()
+        val sh = dm.heightPixels.toFloat()
         for (t in stable) {
-            val left = (t.cx - t.w * 0.62f) * fx
-            val right = (t.cx + t.w * 0.62f) * fx
-            val tp = (t.top - t.h * 0.35f) * fy
-            val bt = (t.top + t.h * 4.6f) * fy
-            rects.add(RectF(
-                left.coerceAtLeast(0f),
-                tp.coerceAtLeast(0f),
-                right.coerceAtMost(dm.widthPixels.toFloat()),
-                bt.coerceAtMost(dm.heightPixels.toFloat())
-            ))
+            val l = (t.cx - t.w * 0.62f) * fx
+            val r = (t.cx + t.w * 0.62f) * fx
+            val ty = (t.top - t.h * 0.35f) * fy
+            val by = (t.top + t.h * 4.6f) * fy
+            val rect = RectF()
+            rect.left = max(0f, l)
+            rect.top = max(0f, ty)
+            rect.right = min(sw, r)
+            rect.bottom = min(sh, by)
+            rects.add(rect)
         }
         publish(rects)
 
@@ -817,10 +819,11 @@ class OverlayService : Service() {
         private val feet = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = purple; style = Paint.Style.FILL }
         private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22B14CFF; style = Paint.Style.FILL }
         override fun onDraw(canvas: Canvas) {
+            val rr = dp(4).toFloat()
             for (b in rects) {
-                canvas.drawRoundRect(b, dp(4).toFloat(), dp(4).toFloat(), glow)
-                canvas.drawRoundRect(b, dp(4).toFloat(), dp(4).toFloat(), line)
-                canvas.drawRect(RectF(b.left, b.bottom - dp(4), b.right, b.bottom), feet)
+                canvas.drawRoundRect(b, rr, rr, glow)
+                canvas.drawRoundRect(b, rr, rr, line)
+                canvas.drawRect(RectF(b.left, b.bottom - rr, b.right, b.bottom), feet)
                 canvas.drawCircle(b.centerX(), b.top, dp(2).toFloat(), feet)
             }
         }
