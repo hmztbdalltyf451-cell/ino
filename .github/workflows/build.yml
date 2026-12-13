@@ -26,6 +26,13 @@ jobs:
           cp native/android/app/src/main/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp native/android/app/src/main/kotlin/com/aljesi/aljesi/*.kt android/app/src/main/kotlin/com/aljesi/aljesi/
 
+      - name: verify v2 embedding
+        run: |
+          grep -q 'flutterEmbedding' android/app/src/main/AndroidManifest.xml \
+            || { echo "::error::AndroidManifest.xml is missing the flutterEmbedding v2 meta-data"; exit 1; }
+          grep -q 'android.permission.FOREGROUND_SERVICE_SPECIAL_USE' android/app/src/main/AndroidManifest.xml \
+            || { echo "::error::AndroidManifest.xml lost the special-use foreground permission"; exit 1; }
+
       - name: icon
         run: |
           if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
