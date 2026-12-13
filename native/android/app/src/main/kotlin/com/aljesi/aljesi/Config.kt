@@ -8,17 +8,23 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object Config {
+    const val PATH_MAX = "/sdcard/Android/data/com.dts.freefiremax/files/aljesi.cfg"
+    const val PATH_TH = "/sdcard/Android/data/com.dts.freefireth/files/aljesi.cfg"
+
+    @Volatile var path = PATH_MAX
+    @Volatile var fileOk = false
+
     @Volatile var base = "https://ino-production.up.railway.app"
 
     @Volatile var fireX = 0.84f
     @Volatile var fireY = 0.86f
     @Volatile var recoilPx = 12
-    @Volatile var cooldown = 110L
-    @Volatile var frameMs = 90L
+    @Volatile var cooldown = 120L
+    @Volatile var frameMs = 55L
 
     @Volatile var gain = 1.0f
     @Volatile var maxStep = 260f
-    @Volatile var aimCool = 130L
+    @Volatile var aimCool = 55L
     @Volatile var aimMode = 0
     @Volatile var espScale = 1.0f
     @Volatile var scopeOn = true
@@ -27,7 +33,7 @@ object Config {
     @Volatile var ringY = 0.5f
     @Volatile var ringR = 0f
 
-    private fun file(ctx: Context) = File(ctx.filesDir, "config.json")
+    private fun backup(ctx: Context) = File(ctx.filesDir, "config.json")
 
     private fun device(): String =
         (Build.MANUFACTURER + "_" + Build.MODEL + "_" + Build.DEVICE)
@@ -35,9 +41,8 @@ object Config {
 
     fun load(ctx: Context) {
         try {
-            val f = file(ctx)
-            if (!f.exists()) return
-            apply(f.readText())
+            val f = backup(ctx)
+            if (f.exists()) apply(f.readText())
         } catch (_: Throwable) {}
     }
 
@@ -51,7 +56,7 @@ object Config {
             recoilPx = o.optInt("recoil_px", recoilPx).coerceIn(0, 60)
             cooldown = o.optLong("cooldown", cooldown).coerceIn(60L, 1000L)
             frameMs = o.optLong("frame_ms", frameMs).coerceIn(40L, 300L)
-            aimCool = o.optLong("aim_cool", aimCool).coerceIn(70L, 1000L)
+            aimCool = o.optLong("aim_cool", aimCool).coerceIn(45L, 1000L)
             aimMode = o.optInt("aim_mode", aimMode).coerceIn(0, 1)
             espScale = o.optDouble("esp_scale", espScale.toDouble()).toFloat().coerceIn(0.5f, 2f)
             scopeOn = o.optInt("scope_on", if (scopeOn) 1 else 0) != 0
@@ -61,25 +66,54 @@ object Config {
         } catch (_: Throwable) {}
     }
 
-    fun save(ctx: Context) {
+    // ---------- ملف الحقن داخل مجلد اللعبة ----------
+
+    fun kvText(): String = buildString {
+        appendLine("# ALJESI — ملف ضبط خارجي (نسخة 3)")
+        appendLine("# ما بينلمس أي ملف من اللعبة، اللعبة بتتجاهل هالملف تماماً")
+        appendLine("# القيم: 0 = إيقاف، 1 = تشغيل")
+        appendLine("aim=1")
+        appendLine("esp=1")
+        appendLine("recoil=1")
+        appendLine("scope_on=${if (scopeOn) 1 else 0}")
+        appendLine("gain=$gain")
+        appendLine("max_step=${maxStep.toInt()}")
+        appendLine("aim_cool=$aimCool")
+        appendLine("aim_mode=$aimMode")
+        appendLine("esp_scale=$espScale")
+        appendLine("fire_x=$fireX")
+        appendLine("fire_y=$fireY")
+        appendLine("recoil_px=$recoilPx")
+        appendLine("cooldown=$cooldown")
+        appendLine("frame_ms=$frameMs")
+        appendLine("ring_x=$ringX")
+        appendLine("ring_y=$ringY")
+        appendLine("ring_r=$ringR")
+    }
+
+    fun applyKv(text: String) {
         try {
             val o = JSONObject()
-            o.put("gain", gain)
-            o.put("max_step", maxStep)
-            o.put("fire_x", fireX)
-            o.put("fire_y", fireY)
-            o.put("recoil_px", recoilPx)
-            o.put("cooldown", cooldown)
-            o.put("frame_ms", frameMs)
-            o.put("aim_cool", aimCool)
-            o.put("aim_mode", aimMode)
-            o.put("esp_scale", espScale)
-            o.put("scope_on", if (scopeOn) 1 else 0)
-            o.put("ring_x", ringX)
-            o.put("ring_y", ringY)
-            o.put("ring_r", ringR)
-            file(ctx).writeText(o.toString())
+            for (raw in text.lineSequence()) {
+                val line = raw.trim()
+                if (line.isEmpty() || line.startsWith("#")) continue
+                val i = line.indexOf('=')
+                if (i <= 0) continue
+                val k = line.substring(0, i).trim()
+                val v = line.substring(i + 1).trim()
+                when (k) {
+                    "scope_on", "aim_mode", "recoil_px", "cooldown", "frame_ms", "max_step" ->
+                        o.put(k, v.toIntOrNull() ?: continue)
+                    "aim", "esp", "recoil" -> o.put("ui_$k", v.toIntOrNull() ?: continue)
+                    else -> o.put(k, v.toDoubleOrNull() ?: continue)
+                }
+            }
+            apply(o.toString())
         } catch (_: Throwable) {}
+    }
+
+    fun save(ctx: Context) {
+        try { backup(ctx).writeText(kvText()) } catch (_: Throwable) {}
     }
 
     fun sync(ctx: Context): String = try {
