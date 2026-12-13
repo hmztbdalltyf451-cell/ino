@@ -28,38 +28,33 @@ jobs:
 
       - name: icon
         run: |
-          echo "== real file type =="
-          file assets/hhh.png || true
-          head -c 16 assets/hhh.png | xxd || true
-
-          IM=$(command -v magick || command -v convert || true)
-          if [ -z "$IM" ]; then
+          if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
             sudo apt-get update && sudo apt-get install -y imagemagick
-            IM=convert
           fi
+          IM=$(command -v magick || command -v convert)
 
-          SRC=""
-          for coder in png jpeg webp gif bmp tiff heic avif; do
-            if "$IM" "${coder}:assets/hhh.png" -resize 8x8 null: 2>/dev/null; then
-              SRC="${coder}:assets/hhh.png"
-              echo "decoded with coder: $coder"
-              break
-            fi
-          done
-
-          if [ -z "$SRC" ]; then
-            echo "::warning::assets/hhh.png is unreadable - using placeholder icon"
-            "$IM" -size 512x512 xc:'#1E88E5' -gravity center -fill white -pointsize 260 -annotate 0 'A' /tmp/base.png
-            SRC=/tmp/base.png
-          fi
+          "$IM" -size 512x512 xc:'#000000' -stroke none \
+            -fill '#FF1E1E' \
+            -draw "ellipse 256,222 152,134 0,360" \
+            -draw "roundrectangle 194,318 318,432 44,44" \
+            -fill '#000000' \
+            -draw "ellipse 198,208 57,68 0,360" \
+            -draw "ellipse 314,208 57,68 0,360" \
+            -draw "polygon 256,258 228,316 284,316" \
+            -draw "rectangle 194,350 318,357" \
+            -draw "rectangle 228,364 234,430" \
+            -draw "rectangle 252,364 258,430" \
+            -draw "rectangle 276,364 282,430" \
+            /tmp/base.png
 
           rm -rf android/app/src/main/res/mipmap-anydpi-v26
           for pair in "mdpi 48" "hdpi 72" "xhdpi 96" "xxhdpi 144" "xxxhdpi 192"; do
             set -- $pair
             mkdir -p android/app/src/main/res/mipmap-$1
-            "$IM" "$SRC" -resize ${2}x${2}^ -gravity center -extent ${2}x${2} -strip "PNG32:android/app/src/main/res/mipmap-$1/ic_launcher.png"
+            "$IM" /tmp/base.png -resize ${2}x${2} -strip "PNG32:android/app/src/main/res/mipmap-$1/ic_launcher.png"
             cp android/app/src/main/res/mipmap-$1/ic_launcher.png android/app/src/main/res/mipmap-$1/ic_launcher_round.png
           done
+
           "$IM" identify android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
 
       - name: deps
