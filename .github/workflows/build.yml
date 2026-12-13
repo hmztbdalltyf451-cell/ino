@@ -1,5 +1,6 @@
 name: build
 on: [push, workflow_dispatch]
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -7,31 +8,49 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-java@v4
-        with: { distribution: 'zulu', java-version: '17' }
+        with:
+          distribution: 'zulu'
+          java-version: '17'
 
       - uses: subosito/flutter-action@v2
-        with: { channel: 'stable' }
+        with:
+          channel: 'stable'
 
       - name: scaffold
         run: |
           flutter create --platforms=android --org com.aljesi --project-name aljesi .
           rm -f android/app/build.gradle.kts
           printf '\nandroid.newDsl=false\nandroid.builtInKotlin=false\n' >> android/gradle.properties
+
           grep -q 'org.jetbrains.kotlin.android' android/settings.gradle.kts || \
             sed -i 's|id("com.android.application") version|id("org.jetbrains.kotlin.android") version "2.2.10" apply false\n    id("com.android.application") version|' android/settings.gradle.kts
+
           mkdir -p lib android/app/src/main/kotlin/com/aljesi/aljesi
+
           cp native/lib/main.dart lib/main.dart
+          cp native/lib/api.dart lib/api.dart
           cp native/pubspec.yaml pubspec.yaml
           cp native/android/app/build.gradle android/app/build.gradle
           cp native/android/app/src/main/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp native/android/app/src/main/kotlin/com/aljesi/aljesi/*.kt android/app/src/main/kotlin/com/aljesi/aljesi/
 
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("lib/main.dart")
+          s = p.read_text()
+          s = s.replace(
+              "const Text('الجهاز: ${widget.device}',",
+              "Text('الجهاز: ${widget.device}',"
+          )
+          p.write_text(s)
+          PY
+
       - name: verify manifest
         run: |
           M=android/app/src/main/AndroidManifest.xml
-          grep -q 'flutterEmbedding' $M || { echo "::error::missing flutterEmbedding"; exit 1; }
-          grep -q 'FOREGROUND_SERVICE_MEDIA_PROJECTION' $M || { echo "::error::missing media projection permission"; exit 1; }
-          grep -q 'mediaProjection|specialUse' $M || { echo "::error::wrong foregroundServiceType"; exit 1; }
+          grep -q 'flutterEmbedding' "$M" || { echo "::error::missing flutterEmbedding"; exit 1; }
+          grep -q 'FOREGROUND_SERVICE_MEDIA_PROJECTION' "$M" || { echo "::error::missing media projection permission"; exit 1; }
+          grep -q 'mediaProjection|specialUse' "$M" || { echo "::error::wrong foregroundServiceType"; exit 1; }
 
       - name: icon
         run: |
@@ -55,6 +74,7 @@ jobs:
             /tmp/base.png
 
           rm -rf android/app/src/main/res/mipmap-anydpi-v26
+
           for pair in "mdpi 48" "hdpi 72" "xhdpi 96" "xxhdpi 144" "xxxhdpi 192"; do
             set -- $pair
             mkdir -p android/app/src/main/res/mipmap-$1
@@ -67,7 +87,10 @@ jobs:
       - name: deps
         run: flutter pub get
 
-      - run: flutter build apk --release
+      - name: build apk
+        run: flutter build apk --release
 
       - uses: actions/upload-artifact@v4
-        with: { name: aljesi-apk, path: build/app/outputs/flutter-apk/app-release.apk }
+        with:
+          name: aljesi-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
