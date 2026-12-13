@@ -237,6 +237,25 @@ class OverlayService : Service() {
 
         card.addView(SwitchRow("هيدشوت 💀") { setAim(it) })
         card.addView(SwitchRow("كشف 🔍") { setDetect(it) })
+
+        val crow = LinearLayout(this)
+        crow.orientation = LinearLayout.HORIZONTAL
+        crow.gravity = Gravity.CENTER_VERTICAL
+        crow.setPadding(dp(8), dp(4), dp(8), 0)
+        crow.addView(TextView(this).apply {
+            text = "أهداف"
+            setTextColor(0xFFAAAAAA.toInt())
+            textSize = 11f
+        })
+        countTv = TextView(this).apply {
+            text = "0"
+            setTextColor(purple)
+            textSize = 11f
+            setPadding(dp(6), 0, 0, 0)
+        }
+        crow.addView(countTv)
+        card.addView(crow)
+
         card.addView(SwitchRow("ارتداد 🎯") { setRecoil(it) })
 
         val row = LinearLayout(this)
