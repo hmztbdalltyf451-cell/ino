@@ -10,22 +10,19 @@ import java.net.URL
 object Config {
     @Volatile var base = "https://ino-production.up.railway.app"
 
-    // نقطة زر الإطلاق (كشف الإطلاق + الارتداد)
     @Volatile var fireX = 0.84f
     @Volatile var fireY = 0.86f
-
     @Volatile var recoilPx = 12
     @Volatile var cooldown = 110L
     @Volatile var frameMs = 90L
 
-    // الذكاء
     @Volatile var gain = 1.0f
     @Volatile var maxStep = 260f
     @Volatile var aimCool = 130L
-    @Volatile var aimMode = 0          // 0 = فقط أثناء الإطلاق، 1 = دائم
+    @Volatile var aimMode = 0
     @Volatile var espScale = 1.0f
+    @Volatile var scopeOn = true
 
-    // دائرة القفل
     @Volatile var ringX = 0.5f
     @Volatile var ringY = 0.5f
     @Volatile var ringR = 0f
@@ -57,6 +54,7 @@ object Config {
             aimCool = o.optLong("aim_cool", aimCool).coerceIn(70L, 1000L)
             aimMode = o.optInt("aim_mode", aimMode).coerceIn(0, 1)
             espScale = o.optDouble("esp_scale", espScale.toDouble()).toFloat().coerceIn(0.5f, 2f)
+            scopeOn = o.optInt("scope_on", if (scopeOn) 1 else 0) != 0
             ringX = o.optDouble("ring_x", ringX.toDouble()).toFloat().coerceIn(0.02f, 0.98f)
             ringY = o.optDouble("ring_y", ringY.toDouble()).toFloat().coerceIn(0.02f, 0.98f)
             ringR = o.optDouble("ring_r", ringR.toDouble()).toFloat().coerceIn(0f, 0.35f)
@@ -76,6 +74,7 @@ object Config {
             o.put("aim_cool", aimCool)
             o.put("aim_mode", aimMode)
             o.put("esp_scale", espScale)
+            o.put("scope_on", if (scopeOn) 1 else 0)
             o.put("ring_x", ringX)
             o.put("ring_y", ringY)
             o.put("ring_r", ringR)
