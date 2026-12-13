@@ -28,12 +28,15 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> {
   String _shizuku = '?';
   bool _overlay = false;
+  String _device = '...';
+  bool _syncing = false;
   Timer? _t;
 
   @override
   void initState() {
     super.initState();
     _refresh();
+    _loadDevice();
     _t = Timer.periodic(const Duration(seconds: 2), (_) => _refresh());
   }
 
@@ -41,6 +44,13 @@ class _HomeState extends State<Home> {
   void dispose() {
     _t?.cancel();
     super.dispose();
+  }
+
+  Future<void> _loadDevice() async {
+    try {
+      final d = await _ch.invokeMethod<String>('device') ?? 'unknown';
+      if (mounted) setState(() => _device = d);
+    } catch (_) {}
   }
 
   Future<void> _refresh() async {
@@ -63,6 +73,25 @@ class _HomeState extends State<Home> {
     await _ch.invokeMethod('start');
     await Future.delayed(const Duration(milliseconds: 600));
     await _ch.invokeMethod('game');
+  }
+
+  Future<void> _sync() async {
+    if (_syncing) return;
+    setState(() => _syncing = true);
+    String r = 'fail';
+    try {
+      r = await _ch.invokeMethod<String>('sync') ?? 'fail';
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _syncing = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(r == 'ok'
+            ? 'تمت مزامنة إعدادات الجهاز ✅'
+            : 'فشلت المزامنة — تحقق من الشبكة ⚠️'),
+        backgroundColor: r == 'ok' ? const Color(0xFF1B5E20) : const Color(0xFF7F1D1D),
+      ),
+    );
   }
 
   String get _shizukuText => switch (_shizuku) {
@@ -125,6 +154,38 @@ class _HomeState extends State<Home> {
                         const SizedBox(width: 10),
                         const Text('الظهور فوق التطبيقات', style: TextStyle(fontSize: 15)),
                       ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  _card(
+                    child: Row(
+                      children: [
+                        const Icon(Icons.phone_android, size: 18, color: Colors.white54),
+                        const SizedBox(width: 10),
+                        const Text('بروفايل الجهاز', style: TextStyle(fontSize: 15)),
+                        const Spacer(),
+                        Flexible(
+                          child: Text(_device,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11, color: Colors.white38)),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: _syncing ? null : _sync,
+                    icon: _syncing
+                        ? const SizedBox(
+                            width: 16, height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.sync, size: 18),
+                    label: Text(_syncing ? 'جاري المزامنة...' : 'مزامنة إعدادات الجهاز'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFFF6B6B),
+                      side: const BorderSide(color: Color(0x66FF1E1E)),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                     ),
                   ),
                   const SizedBox(height: 22),
