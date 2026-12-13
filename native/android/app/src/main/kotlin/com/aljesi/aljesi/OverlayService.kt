@@ -45,7 +45,23 @@ class OverlayService : Service() {
         private const val AIM_GAIN = 1.7f
         private const val SNAP_CAP = 240f
         private const val COOLDOWN = 320L
+
+        // Shizuku.newProcess is private in API 13.x -> reach it via reflection.
+        private val newProcess by lazy {
+            try {
+                Shizuku::class.java.getDeclaredMethod(
+                    "newProcess",
+                    Array<String>::class.java,
+                    Array<String>::class.java,
+                    String::class.java
+                ).apply { isAccessible = true }
+            } catch (_: Throwable) { null }
+        }
     }
+
+    private fun sh(cmd: String): Process? = try {
+        newProcess?.invoke(null, arrayOf("sh", "-c", cmd), null, null) as? Process
+    } catch (_: Throwable) { null }
 
     private val ui = Handler(Looper.getMainLooper())
     private val shell = Executors.newSingleThreadExecutor()
@@ -318,11 +334,7 @@ class OverlayService : Service() {
         val y = (dm.heightPixels * 0.50f).toInt()
         shell.execute {
             try {
-                recoilProc = Shizuku.newProcess(
-                    arrayOf("sh", "-c",
-                        "while true; do input swipe $x $y $x ${y - 12} 70; sleep 0.17; done"),
-                    null, null
-                )
+                recoilProc = sh("while true; do input swipe $x $y $x ${y - 12} 70; sleep 0.17; done")
                 recoilProc?.waitFor()
             } catch (_: Throwable) {}
         }
@@ -633,9 +645,7 @@ class OverlayService : Service() {
         val ey = (ay + dy).toInt().coerceIn(8, dm.heightPixels - 8)
         aimExec.execute {
             try {
-                Shizuku.newProcess(
-                    arrayOf("sh", "-c", "input swipe $ax $ay $ex $ey 70"), null, null
-                )?.waitFor()
+                sh("input swipe $ax $ay $ex $ey 70")?.waitFor()
             } catch (_: Throwable) {}
         }
     }
