@@ -12,13 +12,12 @@ jobs:
       - name: scaffold
         run: |
           flutter create --platforms=android --org com.aljesi --project-name aljesi .
-          mkdir -p android/app/src/main/kotlin/com/aljesi/aljesi assets
+          mkdir -p lib android/app/src/main/kotlin/com/aljesi/aljesi
           cp native/lib/main.dart lib/main.dart
           cp native/pubspec.yaml pubspec.yaml
           cp native/android/app/build.gradle android/app/build.gradle
           cp native/android/app/src/main/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp native/android/app/src/main/kotlin/com/aljesi/aljesi/*.kt android/app/src/main/kotlin/com/aljesi/aljesi/
-          cp native/assets/jesi.jpg assets/jesi.jpg
           flutter pub get
       - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
