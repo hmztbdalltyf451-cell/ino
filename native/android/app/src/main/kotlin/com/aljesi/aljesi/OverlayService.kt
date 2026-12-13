@@ -1,132 +1,318 @@
 package com.aljesi.aljesi
 
-import android.app.*
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
 import android.content.Intent
-import android.graphics.*
-import android.graphics.drawable.BitmapDrawable
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
-import android.media.AudioManager
-import android.media.ToneGenerator
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
-import android.text.TextUtils
-import android.view.*
-import android.widget.*
+import android.os.Looper
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import rikka.shizuku.Shizuku
+import java.util.concurrent.Executors
 
 class OverlayService : Service() {
+
+    private val ui = Handler(Looper.getMainLooper())
+    private val shell = Executors.newSingleThreadExecutor()
     private lateinit var wm: WindowManager
-    private var panel: FrameLayout? = null
-    private var body: LinearLayout? = null
-    private lateinit var tone: ToneGenerator
-    private val tones = intArrayOf(ToneGenerator.TONE_PROP_BEEP, ToneGenerator.TONE_PROP_ACK, ToneGenerator.TONE_PROP_BEEP2)
+
+    private var panel: View? = null
+    private var bubble: View? = null
+    private var cross: View? = null
+    private var detect: View? = null
+    private var recoil: Runnable? = null
+
+    private var aimOn = false
+    private var detectOn = false
+
+    private val red = 0xFFFF1E1E.toInt()
+    private val purple = 0xFFB14CFF.toInt()
 
     override fun onBind(i: Intent?): IBinder? = null
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    private fun click() { try { tone.startTone(tones[(Math.random() * tones.size).toInt()], 70) } catch (e: Throwable) {} }
 
     override fun onCreate() {
         super.onCreate()
-        val nm = getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("aljesi", "ALJESI", NotificationManager.IMPORTANCE_LOW))
-        startForeground(12, Notification.Builder(this, "aljesi").setContentTitle("𝑨𝑳𝑱𝑬𝑺𝑰")
-            .setContentText("اللوحة").setSmallIcon(android.R.drawable.ic_menu_compass).build())
-        tone = ToneGenerator(AudioManager.STREAM_MUSIC, 70)
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        addEsp(); addPanel()
+        startForeground(1, buildNotification())
+        showPanel()
     }
 
-    private fun addEsp() {
-        val p = WindowManager.LayoutParams(-1, -1,
-            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT)
-        wm.addView(EspView(this), p)
+    override fun onDestroy() {
+        stopRecoil()
+        listOf(panel, bubble, cross, detect).forEach { remove(it) }
+        panel = null; bubble = null; cross = null; detect = null
+        shell.shutdownNow()
+        super.onDestroy()
     }
 
-    private fun addPanel() {
+    // ---------- notification ----------
+
+    private fun buildNotification() = android.app.Notification.Builder(this, channel())
+        .setContentTitle("ALJESI")
+        .setContentText("اللوحة شغالة")
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setOngoing(true)
+        .build()
+
+    private fun channel(): String {
+        val id = "aljesi"
+        if (Build.VERSION.SDK_INT >= 26) {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(NotificationChannel(id, "ALJESI", NotificationManager.IMPORTANCE_LOW))
+        }
+        return id
+    }
+
+    // ---------- window helpers ----------
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun params(w: Int, h: Int, touch: Boolean) =
+        WindowManager.LayoutParams(
+            w, h,
+            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                (if (touch) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+
+    private fun add(v: View, lp: WindowManager.LayoutParams) {
+        try { wm.addView(v, lp) } catch (t: Throwable) { stopSelf() }
+    }
+
+    private fun remove(v: View?) {
+        if (v == null) return
+        try { if (v.isAttachedToWindow) wm.removeView(v) } catch (_: Throwable) {}
+    }
+
+    // ---------- panel ----------
+
+    private fun showPanel() {
+        remove(bubble); bubble = null
+        if (panel != null) return
+
         val root = FrameLayout(this)
-        val gd = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.parseColor("#F2140308"), Color.parseColor("#F23A0716")))
-        gd.cornerRadius = dp(16).toFloat(); gd.setStroke(dp(1), Color.parseColor("#C08A3E"))
-        root.background = gd
-        val im = ImageView(this)
-        try { im.setImageDrawable(BitmapDrawable(resources, assets.open("jesi.jpg"))) } catch (e: Throwable) {}
-        im.scaleType = ImageView.ScaleType.CENTER_CROP; im.alpha = 0.40f
-        root.addView(im, FrameLayout.LayoutParams(-1, -1))
-        root.clipToOutline = true
 
-        val col = LinearLayout(this); col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(10), dp(8), dp(10), dp(10))
+        val bg = ImageView(this)
+        loadBackground()?.let {
+            bg.setImageBitmap(it)
+            bg.scaleType = ImageView.ScaleType.CENTER_CROP
+            bg.alpha = 0.5f
+        }
+        root.addView(bg, FrameLayout.LayoutParams(-1, -1))
 
-        val head = LinearLayout(this); head.orientation = LinearLayout.VERTICAL
-        val t = TextView(this); t.text = "𝑨𝑳𝑱𝑬𝑺𝑰"; t.setTextColor(Color.parseColor("#E8C36A"))
-        t.textSize = 22f; t.gravity = Gravity.CENTER
-        head.addView(t)
-        val tick = TextView(this)
-        tick.text = "🔥 الجيسي لديك لا خوف عليك 💀   •   🔥 الجيسي لديك لا خوف عليك 💀   •   "
-        tick.setTextColor(Color.parseColor("#FF5C7A")); tick.textSize = 11f
-        tick.isSingleLine = true; tick.ellipsize = TextUtils.TruncateAt.MARQUEE
-        tick.marqueeRepeatLimit = -1; tick.isSelected = true; tick.setHorizontallyScrolling(true)
-        head.addView(tick)
-        head.setOnTouchListener(object : View.OnTouchListener {
-            var x0 = 0; var y0 = 0; var tx = 0; var ty = 0
-            override fun onTouch(v: View, e: MotionEvent): Boolean {
-                val lp = panel?.layoutParams as? WindowManager.LayoutParams ?: return false
-                when (e.action) {
-                    MotionEvent.ACTION_DOWN -> { x0 = e.rawX.toInt(); y0 = e.rawY.toInt(); tx = lp.x; ty = lp.y; return true }
-                    MotionEvent.ACTION_MOVE -> { lp.x = tx + (e.rawX.toInt() - x0); lp.y = ty + (e.rawY.toInt() - y0); wm.updateViewLayout(panel, lp); return true }
-                }
-                return false
-            }
+        val scrim = View(this)
+        scrim.background = GradientDrawable(
+            GradientDrawable.Orientation.BOTTOM_TOP,
+            intArrayOf(0xF2000000.toInt(), 0xB3000000.toInt(), 0xE6000000.toInt())
+        )
+        root.addView(scrim, FrameLayout.LayoutParams(-1, -1))
+
+        val card = LinearLayout(this)
+        card.orientation = LinearLayout.VERTICAL
+        card.setPadding(dp(12), dp(10), dp(12), dp(12))
+        card.background = GradientDrawable().apply {
+            cornerRadius = dp(20).toFloat()
+            setColor(0xCC0A0A0A.toInt())
+            setStroke(dp(1), 0x66FF1E1E.toInt())
+        }
+
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.setPadding(dp(4), dp(2), dp(4), dp(8))
+        head.addView(TextView(this).apply {
+            text = "💀 ALJESI"
+            setTextColor(red)
+            textSize = 15f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(TextView(this).apply {
+            text = "⠿"
+            setTextColor(Color.parseColor("#66FFFFFF"))
+            textSize = 16f
         })
-        col.addView(head)
+        card.addView(head)
 
-        val b = LinearLayout(this); b.orientation = LinearLayout.VERTICAL
-        b.addView(btn("التصويب: واقف") { v ->
-            AimService.enabled = !AimService.enabled
-            if (AimService.enabled) {
-                val i = Intent(this, AimService::class.java)
-                if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-            }
-            (v as TextView).text = if (AimService.enabled) "التصويب: شغّال" else "التصويب: واقف"
-            click()
+        card.addView(button("هيدشوت 99% 💀🔥") { toggleAim() })
+        card.addView(button("كشف 🔍") { toggleDetect() })
+        card.addView(button("تصغير ♻") { minimize() })
+        card.addView(button("اغلاق اللوحة ❌") { stopSelf() })
+
+        root.addView(card, FrameLayout.LayoutParams(-1, -2).apply {
+            setMargins(dp(8), dp(8), dp(8), dp(8))
         })
-        b.addView(btn("إخفاء / إظهار") { body?.visibility = if (body?.visibility == View.VISIBLE) View.GONE else View.VISIBLE; click() })
-        b.addView(btn("إغلاق اللوحة") { click(); AimService.enabled = false; stopSelf() })
-        col.addView(b)
-        body = b
-        root.addView(col)
 
-        val lp = WindowManager.LayoutParams(dp(250), -2,
-            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
-        lp.x = dp(16); lp.y = dp(90)
+        val lp = params(dp(230), -2, true).apply { x = dp(24); y = dp(140) }
+        drag(head, lp) { wm.updateViewLayout(root, lp) }
+        drag(bg, lp) { wm.updateViewLayout(root, lp) }
+
         panel = root
-        wm.addView(root, lp)
+        add(root, lp)
     }
 
-    private fun btn(txt: String, f: (View) -> Unit): TextView {
-        val v = TextView(this); v.text = txt; v.setTextColor(Color.WHITE); v.textSize = 13f
-        v.gravity = Gravity.CENTER; v.setPadding(dp(6), dp(10), dp(6), dp(10))
-        val g = GradientDrawable(); g.cornerRadius = dp(10).toFloat()
-        g.setColor(Color.parseColor("#6B0F26")); g.setStroke(dp(1), Color.parseColor("#8E6A2E"))
-        v.background = g
-        val lp = LinearLayout.LayoutParams(-1, -2); lp.topMargin = dp(6); v.layoutParams = lp
-        v.setOnClickListener { f(it) }
-        return v
+    private fun button(label: String, onTap: () -> Unit): TextView {
+        val b = TextView(this)
+        b.text = label
+        b.gravity = Gravity.CENTER
+        b.setTextColor(Color.WHITE)
+        b.textSize = 14f
+        b.setPadding(dp(6), dp(11), dp(6), dp(11))
+        b.background = GradientDrawable().apply {
+            cornerRadius = dp(12).toFloat()
+            setColor(0x33FFFFFF)
+            setStroke(dp(1), 0x55FF1E1E.toInt())
+        }
+        val p = LinearLayout.LayoutParams(-1, -2)
+        p.setMargins(0, dp(5), 0, 0)
+        b.layoutParams = p
+        b.setOnClickListener { onTap() }
+        return b
     }
 
-    override fun onDestroy() { panel?.let { try { wm.removeView(it) } catch (e: Throwable) {} }; super.onDestroy() }
-}
+    private fun drag(handle: View, lp: WindowManager.LayoutParams, apply: () -> Unit) {
+        var dx = 0; var dy = 0; var sx = 0; var sy = 0
+        handle.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    dx = e.rawX.toInt(); dy = e.rawY.toInt(); sx = lp.x; sy = lp.y; true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    lp.x = sx + (e.rawX.toInt() - dx)
+                    lp.y = sy + (e.rawY.toInt() - dy)
+                    apply()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
 
-class EspView(c: android.content.Context) : View(c) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f; color = Color.parseColor("#B14CFF") }
-    private val f = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.parseColor("#E0A6FF") }
-    private val h = android.os.Handler(android.os.Looper.getMainLooper())
-    private val r = object : Runnable { override fun run() { invalidate(); h.postDelayed(this, 60) } }
-    init { h.post(r) }
-    override fun onDraw(canvas: Canvas) {
-        if (!AimService.espOn) return
-        for (b in AimService.boxes) canvas.drawRect(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), p)
-        AimService.head?.let { canvas.drawCircle(it.x.toFloat(), it.y.toFloat(), 7f, f) }
+    // ---------- minimize ----------
+
+    private fun minimize() {
+        remove(panel); panel = null
+
+        val b = TextView(this)
+        b.text = "💀"
+        b.gravity = Gravity.CENTER
+        b.textSize = 22f
+        b.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0xE6000000.toInt())
+            setStroke(dp(2), red)
+        }
+
+        val lp = params(dp(54), dp(54), true).apply { x = dp(20); y = dp(200) }
+        drag(b, lp) { wm.updateViewLayout(b, lp) }
+        b.setOnClickListener {
+            remove(b); bubble = null
+            showPanel()
+        }
+
+        bubble = b
+        add(b, lp)
+    }
+
+    // ---------- toggles ----------
+
+    private fun toggleAim() {
+        aimOn = !aimOn
+        if (aimOn) {
+            cross = CrossView(this)
+            add(cross!!, params(-1, -1, false))
+            startRecoil()
+        } else {
+            remove(cross); cross = null
+            stopRecoil()
+        }
+    }
+
+    private fun toggleDetect() {
+        detectOn = !detectOn
+        if (detectOn) {
+            detect = DetectView(this)
+            add(detect!!, params(-1, -1, false))
+        } else {
+            remove(detect); detect = null
+        }
+    }
+
+    private fun startRecoil() {
+        stopRecoil()
+        val w = resources.displayMetrics.widthPixels
+        val h = resources.displayMetrics.heightPixels
+        val x = w / 2
+        val y = (h * 0.72f).toInt()
+        recoil = object : Runnable {
+            override fun run() {
+                shell.execute {
+                    try {
+                        Shizuku.newProcess(
+                            arrayOf("sh", "-c", "input swipe $x $y $x ${y - 12} 70"),
+                            null, null
+                        )?.waitFor()
+                    } catch (_: Throwable) {}
+                }
+                ui.postDelayed(this, 170)
+            }
+        }
+        ui.post(recoil!!)
+    }
+
+    private fun stopRecoil() {
+        recoil?.let { ui.removeCallbacks(it) }
+        recoil = null
+    }
+
+    // ---------- views ----------
+
+    private fun loadBackground() = try {
+        assets.open("flutter_assets/assets/jesi.jpg").use { BitmapFactory.decodeStream(it) }
+    } catch (_: Throwable) { null }
+
+    private inner class CrossView(c: Context) : View(c) {
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = red; style = Paint.Style.STROKE; strokeWidth = dp(2).toFloat()
+        }
+        private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = red }
+        override fun onDraw(canvas: Canvas) {
+            val cx = width / 2f
+            val cy = height / 2f
+            canvas.drawCircle(cx, cy, dp(16).toFloat(), ring)
+            canvas.drawCircle(cx, cy, dp(3).toFloat(), dot)
+        }
+    }
+
+    private inner class DetectView(c: Context) : View(c) {
+        private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = purple; style = Paint.Style.STROKE; strokeWidth = dp(2).toFloat()
+        }
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x1FB14CFF }
+        override fun onDraw(canvas: Canvas) {
+            val top = height * 0.62f
+            val r = RectF(dp(10).toFloat(), top, width - dp(10).toFloat(), height - dp(10).toFloat())
+            canvas.drawRoundRect(r, dp(18).toFloat(), dp(18).toFloat(), fill)
+            canvas.drawRoundRect(r, dp(18).toFloat(), dp(18).toFloat(), line)
+        }
     }
 }
