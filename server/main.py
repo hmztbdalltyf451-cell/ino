@@ -19,14 +19,17 @@ FALLBACK_KEY = "aljesi-9f3k2m8q"
 DB = os.environ.get("DB_PATH", "/tmp/profiles.json")
 
 DEFAULT = {
-    "gain": 1.35,
-    "max_step": 170,
-    "fire_x": 0.62,
-    "fire_y": 0.52,
-    "recoil_px": 14,
-    "cooldown": 260,
-    "frame_ms": 110,
-    "version": 1,
+    "fire_x": 0.84,
+    "fire_y": 0.86,
+    "recoil_px": 12,
+    "cooldown": 110,
+    "frame_ms": 90,
+    "gain": 1.0,
+    "max_step": 260,
+    "aim_cool": 130,
+    "aim_mode": 0,
+    "esp_scale": 1.0,
+    "version": 2,
 }
 
 
@@ -106,20 +109,25 @@ def admin_set(
     device: str,
     key: str = Query(""),
     x_key: str = Header(default=""),
-    gain: float = None,
-    max_step: int = None,
     fire_x: float = None,
     fire_y: float = None,
     recoil_px: int = None,
     cooldown: int = None,
     frame_ms: int = None,
+    gain: float = None,
+    max_step: int = None,
+    aim_cool: int = None,
+    aim_mode: int = None,
+    esp_scale: float = None,
 ):
     if not key_ok(key or x_key):
         raise HTTPException(status_code=401, detail="bad key")
     payload = {
         k: v for k, v in {
-            "gain": gain, "max_step": max_step, "fire_x": fire_x, "fire_y": fire_y,
-            "recoil_px": recoil_px, "cooldown": cooldown, "frame_ms": frame_ms,
+            "fire_x": fire_x, "fire_y": fire_y, "recoil_px": recoil_px,
+            "cooldown": cooldown, "frame_ms": frame_ms, "gain": gain,
+            "max_step": max_step, "aim_cool": aim_cool, "aim_mode": aim_mode,
+            "esp_scale": esp_scale,
         }.items() if v is not None
     }
     data = load()
