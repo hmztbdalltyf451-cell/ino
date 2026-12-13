@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -26,6 +27,8 @@ class MainActivity : FlutterActivity() {
                     "status" -> res.success(state())
                     "askShizuku" -> { askShizuku(); res.success(true) }
                     "askOverlay" -> { askOverlay(); res.success(true) }
+                    "askFiles" -> { askFiles(); res.success(true) }
+                    "hasFiles" -> res.success(hasFiles())
                     "hasOverlay" -> res.success(Settings.canDrawOverlays(this))
                     "start" -> { startPanel(); res.success(true) }
                     "stop" -> { stopService(Intent(this, OverlayService::class.java)); res.success(true) }
@@ -38,19 +41,20 @@ class MainActivity : FlutterActivity() {
                         }.start()
                     }
                     "applyConfig" -> {
-                        val json = call.argument<String>("json") ?: ""
-                        Config.apply(json)
+                        Config.apply(call.argument<String>("json") ?: "")
                         res.success(true)
                     }
                     "saveConfig" -> {
-                        val json = call.argument<String>("json") ?: ""
-                        try { java.io.File(filesDir, "config.json").writeText(json) } catch (_: Throwable) {}
+                        Config.save(this)
                         res.success(true)
                     }
                     else -> res.notImplemented()
                 }
             }
     }
+
+    private fun hasFiles(): Boolean =
+        if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager() else true
 
     private fun deviceTag(): String = try {
         (Build.MANUFACTURER + "_" + Build.MODEL + "_" + Build.DEVICE)
@@ -83,6 +87,16 @@ class MainActivity : FlutterActivity() {
                 )
             }
         } catch (_: Throwable) {}
+    }
+
+    private fun askFiles() {
+        if (Build.VERSION.SDK_INT < 30) return
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:$packageName")))
+        } catch (_: Throwable) {
+            try { startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } catch (_: Throwable) {}
+        }
     }
 
     private fun startPanel() {
