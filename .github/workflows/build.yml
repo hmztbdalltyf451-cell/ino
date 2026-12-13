@@ -28,11 +28,18 @@ jobs:
 
       - name: icon
         run: |
+          file assets/hhh.png
+          IM=$(command -v magick || command -v convert || true)
+          if [ -z "$IM" ]; then
+            sudo apt-get update && sudo apt-get install -y imagemagick
+            IM=convert
+          fi
           rm -rf android/app/src/main/res/mipmap-anydpi-v26
-          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
-            mkdir -p android/app/src/main/res/mipmap-$d
-            cp assets/hhh.png android/app/src/main/res/mipmap-$d/ic_launcher.png
-            cp assets/hhh.png android/app/src/main/res/mipmap-$d/ic_launcher_round.png
+          for pair in "mdpi 48" "hdpi 72" "xhdpi 96" "xxhdpi 144" "xxxhdpi 192"; do
+            set -- $pair
+            mkdir -p android/app/src/main/res/mipmap-$1
+            $IM assets/hhh.png -resize ${2}x${2}^ -gravity center -extent ${2}x${2} -strip PNG32:android/app/src/main/res/mipmap-$1/ic_launcher.png
+            cp android/app/src/main/res/mipmap-$1/ic_launcher.png android/app/src/main/res/mipmap-$1/ic_launcher_round.png
           done
 
       - name: deps
