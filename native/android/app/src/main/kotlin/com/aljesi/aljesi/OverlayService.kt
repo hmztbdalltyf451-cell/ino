@@ -48,6 +48,8 @@ class OverlayService : Service() {
         @Volatile var live = false
         private const val PANEL_W = 196
         private const val BANNER_H = 52
+        private const val RED_MIN = 105
+        private const val RED_GAP = 38
     }
 
     private val newProcess by lazy {
@@ -87,11 +89,13 @@ class OverlayService : Service() {
 
     private var capW = 0
     private var capH = 0
-    private var luma = IntArray(0)
     private var raw = ByteArray(0)
-    private var mask = ByteArray(0)
+    private var luma = IntArray(0)
+    private var rCh = ByteArray(0)
+    private var gCh = ByteArray(0)
+    private var bCh = ByteArray(0)
+    private var nameMask = ByteArray(0)
     private var second = ByteArray(0)
-    private var sums = IntArray(0)
     private var stack = IntArray(0)
     private var tracks = ArrayList<Track>()
     private var lastFrameAt = 0L
@@ -190,12 +194,10 @@ class OverlayService : Service() {
             setStroke(dp(1), 0x55FF1E1E)
         }
 
-        // شريط النص المتحرك
         val mq = Marquee(this)
         marquee = mq
         card.addView(mq, LinearLayout.LayoutParams(-1, dp(17)))
 
-        // بانر بارتفاع ثابت (هذا اللي كان يفجّر مقاس اللوحة)
         val head = FrameLayout(this)
         val bg = ImageView(this)
         loadBackground()?.let { bg.setImageBitmap(it) }
@@ -428,7 +430,7 @@ class OverlayService : Service() {
             val x = (dm.widthPixels * Config.fireX).toInt()
             val y = (dm.heightPixels * Config.fireY).toInt()
             send("input swipe $x $y $x ${y + dp(Config.recoilPx)} 60")
-            ui.postDelayed(this, 200)
+            ui.postDelayed(this, Config.cooldown.coerceIn(80L, 1000L))
         }
     }
 
@@ -484,11 +486,15 @@ class OverlayService : Service() {
         val dm = resources.displayMetrics
         capW = (dm.widthPixels / 3) and 0xFFFE
         capH = (dm.heightPixels / 3) and 0xFFFE
-        luma = IntArray(capW * capH)
-        mask = ByteArray(capW * capH)
-        second = ByteArray(capW * capH)
-        sums = IntArray((capW / 8 + 1) * (capH / 8 + 1))
-        stack = IntArray(capW * capH / 2)
+        val n = capW * capH
+        raw = ByteArray(0)
+        luma = IntArray(n)
+        rCh = ByteArray(n)
+        gCh = ByteArray(n)
+        bCh = ByteArray(n)
+        nameMask = ByteArray(n)
+        second = ByteArray(n)
+        stack = IntArray(n / 2)
 
         // كل المعالجة الثقيلة على ثريد مستقل، مش على الـ UI
         grabThread = HandlerThread("aljesi-grab").also { it.start() }
@@ -522,7 +528,7 @@ class OverlayService : Service() {
         if (now - lastFrameAt < Config.frameMs) { img.close(); return }
         lastFrameAt = now
         try {
-            readLuma(img)
+            readFrame(img)
             img.close()
             analyze(now)
         } catch (_: Throwable) {
@@ -530,7 +536,7 @@ class OverlayService : Service() {
         }
     }
 
-    private fun readLuma(img: Image) {
+    private fun readFrame(img: Image) {
         val plane = img.planes[0]
         val buf = plane.buffer
         val stride = plane.rowStride
@@ -542,7 +548,10 @@ class OverlayService : Service() {
         if (raw.size < need) raw = ByteArray(need)
         buf.rewind()
         buf.get(raw, 0, min(need, buf.remaining()))
-        if (luma.size < w * h) luma = IntArray(w * h)
+        if (rCh.size < w * h) {
+            rCh = ByteArray(w * h); gCh = ByteArray(w * h); bCh = ByteArray(w * h)
+            luma = IntArray(w * h)
+        }
         for (y in 0 until h) {
             val src = y * stride
             val dst = y * w
@@ -551,6 +560,9 @@ class OverlayService : Service() {
                 val r = raw[i].toInt() and 255
                 val g = raw[i + 1].toInt() and 255
                 val b = raw[i + 2].toInt() and 255
+                rCh[dst + x] = r.toByte()
+                gCh[dst + x] = g.toByte()
+                bCh[dst + x] = b.toByte()
                 luma[dst + x] = (r * 77 + g * 151 + b * 28) shr 8
             }
         }
@@ -561,7 +573,7 @@ class OverlayService : Service() {
     private fun analyze(now: Long) {
         val w = capW
         val h = capH
-        if (w < 64 || h < 64 || luma.size < w * h) return
+        if (w < 64 || h < 64 || rCh.size < w * h) return
 
         val dm = resources.displayMetrics
         val fx = dm.widthPixels / w.toFloat()
@@ -585,66 +597,48 @@ class OverlayService : Service() {
         flashBase = if (fired) flashBase * 0.6f + bandMean * 0.4f
         else flashBase * 0.90f + bandMean * 0.10f
 
-        val top = (h * 0.18f).toInt(); val bot = (h * 0.97f).toInt()
+        val top = (h * 0.10f).toInt(); val bot = (h * 0.96f).toInt()
         val lf = (w * 0.02f).toInt(); val rt = (w * 0.98f).toInt()
-        val cell = 8
-        val gw = w / cell + 1
-        val gh = h / cell + 1
-        if (sums.size < gw * gh) sums = IntArray(gw * gh)
-        Arrays.fill(sums, 0, gw * gh, 0)
+
+        // 1) اسم العدو = أحمر مشبع
+        Arrays.fill(nameMask, 0)
+        var hits = 0
         for (y in top until bot) {
             val base = y * w
-            val gy = (y / cell) * gw
-            for (x in lf until rt) sums[gy + x / cell] += luma[base + x]
-        }
-
-        Arrays.fill(mask, 0)
-        var contrast = 0L
-        var hits = 0
-        for (y in top + 2 until bot - 2) {
-            val base = y * w
-            val gy = (y / cell) * gw
-            for (x in lf + 2 until rt - 2) {
+            for (x in lf until rt) {
                 val i = base + x
-                val l = luma[i]
-                if (l < 20 || l > 238) continue
-                val mean = sums[gy + x / cell] / (cell * cell)
-                val c = l - mean
-                if (c > -20 && c < 20) continue
-                val gx = (luma[i - w + 1] + 2 * luma[i + 1] + luma[i + w + 1]) -
-                         (luma[i - w - 1] + 2 * luma[i - 1] + luma[i + w - 1])
-                val gyv = (luma[i + w - 1] + 2 * luma[i + w] + luma[i + w + 1]) -
-                          (luma[i - w - 1] + 2 * luma[i - w] + luma[i - w + 1])
-                if (abs(gx) + abs(gyv) < 84) continue
-                mask[i] = 1
-                contrast += abs(c).toLong()
+                val r = rCh[i].toInt() and 255
+                if (r < RED_MIN) continue
+                val g = gCh[i].toInt() and 255
+                val b = bCh[i].toInt() and 255
+                if (r - g < RED_GAP || r - b < RED_GAP) continue
+                if (g > 170 && b > 170) continue
+                nameMask[i] = 1
                 hits++
             }
         }
-        if (hits < 180) { publish(emptyList()); return }
-        val contrastAvg = contrast.toFloat() / hits
+        if (hits < 40) { publish(emptyList()); return }
 
+        // 2) تكثيف أفقي بسيط (الأسماء خط رفيع)
         Arrays.fill(second, 0)
-        for (y in top + 3 until bot - 3) {
+        for (y in top + 1 until bot - 1) {
             val base = y * w
-            for (x in lf + 3 until rt - 3) {
+            for (x in lf + 2 until rt - 2) {
                 val i = base + x
-                if (mask[i].toInt() == 0) continue
+                if (nameMask[i].toInt() == 0) continue
                 var c = 0
-                if (mask[i - 2 * w].toInt() != 0) c++
-                if (mask[i - w].toInt() != 0) c++
-                if (mask[i + w].toInt() != 0) c++
-                if (mask[i + 2 * w].toInt() != 0) c++
-                if (mask[i - 1].toInt() != 0) c++
-                if (mask[i + 1].toInt() != 0) c++
-                if (c >= 3) second[i] = 1
+                if (nameMask[i - 2].toInt() != 0) c++
+                if (nameMask[i + 2].toInt() != 0) c++
+                if (nameMask[i - w].toInt() != 0) c++
+                if (nameMask[i + w].toInt() != 0) c++
+                if (c >= 2) second[i] = 1
             }
         }
 
-        val minW = max(3, (w * 0.010f).toInt())
-        val maxW = (w * 0.26f).toInt()
-        val minH = (h * 0.016f).toInt()
-        val maxH = (h * 0.45f).toInt()
+        val minW = max(4, (w * 0.012f).toInt())
+        val maxW = (w * 0.30f).toInt()
+        val minH = 2
+        val maxH = max(4, (h * 0.10f).toInt())
         val boxes = ArrayList<Box>(8)
 
         for (y in top until bot) {
@@ -666,7 +660,7 @@ class OverlayService : Service() {
                     if (px > x1) x1 = px
                     if (py < y0) y0 = py
                     if (py > y1) y1 = py
-                    if (count > 24000) break
+                    if (count > 20000) break
                     if (px > lf) { val q = p - 1; if (second[q].toInt() != 0) { second[q] = 0; stack[sp++] = q } }
                     if (px < rt - 1) { val q = p + 1; if (second[q].toInt() != 0) { second[q] = 0; stack[sp++] = q } }
                     if (py > top) { val q = p - w; if (second[q].toInt() != 0) { second[q] = 0; stack[sp++] = q } }
@@ -675,13 +669,13 @@ class OverlayService : Service() {
                 val bw = x1 - x0 + 1
                 val bh = y1 - y0 + 1
                 if (bw < minW || bw > maxW || bh < minH || bh > maxH) continue
-                val ar = bh.toFloat() / bw
-                if (ar < 0.95f || ar > 6.0f) continue
+                val ar = bw.toFloat() / bh
+                if (ar < 1.4f || ar > 14f) continue
                 val fill = count.toFloat() / (bw * bh)
-                if (fill < 0.16f) continue
+                if (fill < 0.14f) continue
                 val cx = (x0 + x1) * 0.5f
                 val bias = 1f - abs(cx - w * 0.5f) / (w * 0.5f)
-                val score = fill * (0.6f + 0.4f * bias) * min(1f, count / 900f)
+                val score = fill * (0.5f + 0.5f * bias) * min(1f, bw / (w * 0.06f))
                 boxes.add(Box(cx, y0.toFloat(), bw.toFloat(), bh.toFloat(), score))
             }
         }
@@ -693,13 +687,13 @@ class OverlayService : Service() {
             var bestD = Float.MAX_VALUE
             for (b in boxes) {
                 if (b in used) continue
-                val d = abs(b.cx - t.cx) + abs(b.top - t.top) * 0.4f
-                if (d < bestD && d < w * 0.16f) { bestD = d; best = b }
+                val d = abs(b.cx - t.cx) + abs(b.top - t.top) * 0.6f
+                if (d < bestD && d < w * 0.10f) { bestD = d; best = b }
             }
             if (best != null) {
                 used.add(best)
-                t.cx = t.cx * 0.55f + best.cx * 0.45f
-                t.top = t.top * 0.50f + best.top * 0.50f
+                t.cx = t.cx * 0.5f + best.cx * 0.5f
+                t.top = t.top * 0.45f + best.top * 0.55f
                 t.w = best.w
                 t.h = best.h
                 t.hits = min(9, t.hits + 1)
@@ -709,40 +703,43 @@ class OverlayService : Service() {
         tracks.removeAll { it.miss > 2 }
         for (b in boxes) {
             if (tracks.size >= 8) break
-            if (b.score > 0.22f && b !in used) tracks.add(Track(b.cx, b.top, b.w, b.h, 1, 0))
+            if (b.score > 0.20f && b !in used) tracks.add(Track(b.cx, b.top, b.w, b.h, 1, 0))
         }
 
         val stable = tracks.filter { it.hits >= 2 }
         val rects = ArrayList<RectF>(stable.size)
         for (t in stable) {
+            val left = (t.cx - t.w * 0.62f) * fx
+            val right = (t.cx + t.w * 0.62f) * fx
+            val tp = (t.top - t.h * 0.35f) * fy
+            val bt = (t.top + t.h * 4.6f) * fy
             rects.add(RectF(
-                (t.cx - t.w * 0.5f) * fx,
-                (t.top - t.h * 1.05f) * fy,
-                (t.cx + t.w * 0.5f) * fx,
-                (t.top + t.h) * fy + t.h * fy * 0.08f
+                left.coerceAtLeast(0f),
+                tp.coerceAtLeast(0f),
+                right.coerceAtMost(dm.widthPixels.toFloat()),
+                bt.coerceAtMost(dm.heightPixels.toFloat())
             ))
         }
         publish(rects)
 
         if (!aimOn || !fired || stable.isEmpty() || aimPending) return
-        if (contrastAvg < 18f) return
 
         val cx = w * 0.5f
         val cy = h * 0.42f
         var target: Track? = null
-        var td = w * 0.60f
+        var td = w * 0.55f
         for (t in stable) {
-            val d = hypot(t.cx - cx, (t.top - t.h * 1.05f) - cy)
+            val d = hypot(t.cx - cx, t.top - cy)
             if (d < td) { td = d; target = t }
         }
         val t = target ?: return
         lastSnapAt = now
 
         var dx = (t.cx * fx - dm.widthPixels * 0.5f) * Config.gain
-        var dy = ((t.top - t.h * 1.05f) * fy - dm.heightPixels * 0.42f) * Config.gain
+        var dy = ((t.top + t.h * 0.9f) * fy - dm.heightPixels * 0.42f) * Config.gain
         val len = hypot(dx, dy)
         if (len > Config.maxStep) { dx = dx / len * Config.maxStep; dy = dy / len * Config.maxStep }
-        if (hypot(dx, dy) < 5f) return
+        if (hypot(dx, dy) < 4f) return
         inject(dx, dy)
     }
 
