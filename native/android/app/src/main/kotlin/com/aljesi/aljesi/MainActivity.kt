@@ -30,10 +30,32 @@ class MainActivity : FlutterActivity() {
                     "start" -> { startPanel(); res.success(true) }
                     "stop" -> { stopService(Intent(this, OverlayService::class.java)); res.success(true) }
                     "game" -> { openGame(); res.success(true) }
+                    "device" -> res.success(deviceTag())
+                    "sync" -> {
+                        Thread {
+                            val r = try { Config.sync(this) } catch (_: Throwable) { "fail" }
+                            runOnUiThread { res.success(r) }
+                        }.start()
+                    }
+                    "applyConfig" -> {
+                        val json = call.argument<String>("json") ?: ""
+                        Config.apply(json)
+                        res.success(true)
+                    }
+                    "saveConfig" -> {
+                        val json = call.argument<String>("json") ?: ""
+                        try { java.io.File(filesDir, "config.json").writeText(json) } catch (_: Throwable) {}
+                        res.success(true)
+                    }
                     else -> res.notImplemented()
                 }
             }
     }
+
+    private fun deviceTag(): String = try {
+        (Build.MANUFACTURER + "_" + Build.MODEL + "_" + Build.DEVICE)
+            .replace(" ", "-").lowercase()
+    } catch (_: Throwable) { "unknown" }
 
     private fun state(): String = try {
         when {
