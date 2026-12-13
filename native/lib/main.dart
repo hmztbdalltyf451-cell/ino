@@ -5,7 +5,10 @@ import 'package:flutter/services.dart';
 import 'api.dart';
 
 const _ch = MethodChannel('aljesi/ctrl');
-const _keys = ['gain', 'max_step', 'fire_x', 'fire_y', 'recoil_px', 'cooldown', 'frame_ms'];
+const _keys = [
+  'fire_x', 'fire_y', 'recoil_px', 'cooldown', 'frame_ms',
+  'gain', 'max_step', 'aim_cool', 'aim_mode', 'esp_scale',
+];
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -288,13 +291,16 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   static const _fields = <_F>[
-    _F('gain', 'قوة السحب', 0.5, 2.5, 0.05, 2),
-    _F('max_step', 'أقصى خطوة', 20, 400, 5, 0),
-    _F('fire_x', 'زر الإطلاق X', 0.10, 0.90, 0.01, 2),
-    _F('fire_y', 'زر الإطلاق Y', 0.10, 0.90, 0.01, 2),
+    _F('fire_x', 'زر الإطلاق X', 0.10, 0.98, 0.01, 2),
+    _F('fire_y', 'زر الإطلاق Y', 0.10, 0.98, 0.01, 2),
     _F('recoil_px', 'الارتداد px', 0, 60, 1, 0),
-    _F('cooldown', 'كولداون ms', 80, 1000, 10, 0),
+    _F('cooldown', 'كولداون الارتداد ms', 60, 1000, 10, 0),
     _F('frame_ms', 'فريم ms', 40, 300, 5, 0),
+    _F('gain', 'قوة السحب', 0.3, 3.0, 0.05, 2),
+    _F('max_step', 'أقصى خطوة', 40, 800, 10, 0),
+    _F('aim_cool', 'كولداون الهيدشوت ms', 70, 1000, 10, 0),
+    _F('aim_mode', 'وضع الهيدشوت (0 إطلاق / 1 دائم)', 0, 1, 1, 0),
+    _F('esp_scale', 'طول الهيكل', 0.5, 2.0, 0.05, 2),
   ];
 
   final Map<String, double> _v = {};
@@ -391,8 +397,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       child: Text(_err!,
                           style: const TextStyle(color: Color(0xFFFF6B6B), fontSize: 12)),
                     ),
-                  const Text('الجهاز: ${widget.device}',
-                      style: TextStyle(color: Colors.white38, fontSize: 11)),
+                  Text('الجهاز: ${widget.device}',
+                      style: const TextStyle(color: Colors.white38, fontSize: 11)),
                   const SizedBox(height: 14),
                   for (final f in _fields) _row(f),
                   const SizedBox(height: 12),
